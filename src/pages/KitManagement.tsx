@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { PrintPortal } from "@/components/PrintPortal";
 import { KitReceiptTemplate } from "@/components/PrintTemplates";
 import { PaidPlayersKitReportTemplate } from "@/components/PaidPlayersKitReportTemplate";
+import { BagNumbersReportTemplate, BagNumberRecord } from "@/components/BagNumbersReportTemplate";
 
 // ─── Player Quick Search & Selection Component ─────────────────────────────
 interface PlayerKitSearchSelectProps {
@@ -325,6 +326,16 @@ export function KitManagement() {
         return fallbackMatch ? fallbackMatch[1].trim() : "";
     };
 
+    // Normalize bag numbers so "3" and "03" are treated as identical
+    const normalizeBagNumber = (val: string) => {
+        const trimmed = (val || "").trim().toLowerCase();
+        if (!trimmed) return "";
+        if (/^\d+$/.test(trimmed)) {
+            return String(Number(trimmed));
+        }
+        return trimmed;
+    };
+
     const cleanNotes = (notes: string) => {
         if (!notes) return "";
         return notes
@@ -418,11 +429,11 @@ export function KitManagement() {
 
     // Conflict detection: bag numbers must be unique across all kits (رقم الحقيبة فريد ولا يتكرر)
     const bagNumberConflict = useMemo(() => {
-        const trimmed = modalBagNumber.trim();
-        if (!trimmed) return null;
+        const normTrimmed = normalizeBagNumber(modalBagNumber);
+        if (!normTrimmed) return null;
         const existing = kits.find((k: any) => 
             k.id !== editDist?.id && 
-            extractKitNumber(k.notes).toLowerCase() === trimmed.toLowerCase()
+            normalizeBagNumber(extractKitNumber(k.notes)) === normTrimmed
         );
         if (!existing) return null;
         const player = players.find(p => p.player_id === existing.player_id);
@@ -436,12 +447,13 @@ export function KitManagement() {
     // Live bag number lookup: "عند كتابة رقمها يظهر اسم اللاعب ونوع اللباس الذي استلمه"
     const bagSearchResult = useMemo(() => {
         const term = bagSearchTerm.trim().toLowerCase();
+        const normTerm = normalizeBagNumber(bagSearchTerm);
         if (!term) return null;
         
-        // Exact match first, followed by substring match
+        // Exact match first (normalized so 3 == 03), followed by substring match
         let match = kits.find((k: any) => {
-            const num = extractKitNumber(k.notes).toLowerCase();
-            return num && num === term;
+            const normNum = normalizeBagNumber(extractKitNumber(k.notes));
+            return normNum && normNum === normTerm;
         });
 
         if (!match) {
@@ -479,6 +491,13 @@ export function KitManagement() {
     const [reportCategory, setReportCategory] = useState("all");
     const [reportPaymentType, setReportPaymentType] = useState("all");
     const [reportDeliveryStatus, setReportDeliveryStatus] = useState("all");
+
+    // Print report states for reserved & delivered bag numbers
+    const [isBagReportOpen, setIsBagReportOpen] = useState(false);
+    const [bagReportStatus, setBagReportStatus] = useState<"all" | "delivered" | "reserved">("all");
+    const [bagReportCategory, setBagReportCategory] = useState("all");
+    const [bagReportSort, setBagReportSort] = useState<"bag_asc" | "category">("bag_asc");
+    const [bagReportMaxRange, setBagReportMaxRange] = useState<string>("");
 
     // Comprehensive payment status check: full, half, exempt, or unpaid
     const getPlayerPaymentDetails = (playerId: number) => {
@@ -631,6 +650,62 @@ export function KitManagement() {
         return Array.from(set).sort();
     }, [players]);
 
+    const bagRecordsForReport: BagNumberRecord[] = useMemo(() => {
+        return (kits || [])
+            .map((k: any) => {
+                const bagNum = extractKitNumber(k.notes);
+                if (!bagNum) return null;
+                const p = getPlayerInfo(k.player_id);
+                const status: "delivered" | "reserved" = k.status === "reserved" ? "reserved" : "delivered";
+                return {
+                    id: k.id,
+                    bagNumber: bagNum,
+                    playerName: p.name,
+                    category: (p.category || "غير محدد").trim(),
+                    uniformSize: p.kit_size || "—",
+                    items: k.items || "—",
+                    date: k.distributed_at || "—",
+                    status,
+                    statusLabel: status === "reserved" ? "محجوزة" : "مسلمة",
+                    notes: cleanNotes(k.notes),
+                } as BagNumberRecord;
+            })
+            .filter((r): r is BagNumberRecord => Boolean(r))
+            .filter((r) => {
+                if (bagReportStatus !== "all" && r.status !== bagReportStatus) return false;
+                if (bagReportCategory !== "all" && r.category !== bagReportCategory) return false;
+                return true;
+            })
+            .sort((a, b) => {
+                if (bagReportSort === "category") {
+                    const catComp = a.category.localeCompare(b.category);
+                    if (catComp !== 0) return catComp;
+                }
+                return a.bagNumber.localeCompare(b.bagNumber, undefined, { numeric: true });
+            });
+    }, [kits, players, bagReportStatus, bagReportCategory, bagReportSort]);
+
+    const { unreservedBagNumbers, maxIssuedBagNumber } = useMemo(() => {
+        const takenSet = new Set<number>();
+        (kits || []).forEach((k: any) => {
+            const norm = normalizeBagNumber(extractKitNumber(k.notes));
+            if (norm && /^\d+$/.test(norm)) {
+                const n = Number(norm);
+                if (n > 0) takenSet.add(n);
+            }
+        });
+        const maxIssued = takenSet.size > 0 ? Math.max(...Array.from(takenSet)) : 0;
+        const customMax = Number(bagReportMaxRange);
+        const effectiveMax = customMax > 0 ? Math.max(customMax, maxIssued) : maxIssued;
+        const missing: number[] = [];
+        for (let i = 1; i <= effectiveMax; i++) {
+            if (!takenSet.has(i)) {
+                missing.push(i);
+            }
+        }
+        return { unreservedBagNumbers: missing, maxIssuedBagNumber: maxIssued };
+    }, [kits, bagReportMaxRange]);
+
     const categoryCounts = useMemo(() => {
         const counts: Record<string, number> = {};
         (kits || []).forEach((k: any) => {
@@ -660,15 +735,12 @@ export function KitManagement() {
         }
 
         if (kitNum) {
-            const isUsed = kits.some((k: any) => 
+            const normKitNum = normalizeBagNumber(kitNum);
+            const conflict = kits.find((k: any) => 
                 k.id !== editDist?.id && 
-                extractKitNumber(k.notes).toLowerCase() === kitNum.toLowerCase()
+                normalizeBagNumber(extractKitNumber(k.notes)) === normKitNum
             );
-            if (isUsed) {
-                const conflict = kits.find((k: any) => 
-                    k.id !== editDist?.id && 
-                    extractKitNumber(k.notes).toLowerCase() === kitNum.toLowerCase()
-                );
+            if (conflict) {
                 const p = players.find((player: any) => player.player_id === conflict?.player_id);
                 alert(`عذراً، رقم الحقيبة (${kitNum}) محجوز ومستخدم مسبقاً من طرف اللاعب: ${p?.name || 'لاعب آخر'}! رقم الحقيبة يجب أن يكون فريداً ولا يتكرر.`);
                 return;
@@ -745,7 +817,7 @@ export function KitManagement() {
         );
 
         const matchesBagSearch = !bagTerm || (
-            kitNum.toLowerCase() === bagTerm || kitNum.toLowerCase().includes(bagTerm)
+            normalizeBagNumber(kitNum) === normalizeBagNumber(bagTerm) || kitNum.toLowerCase().includes(bagTerm)
         );
 
         return matchesGeneral && matchesBagSearch;
@@ -765,6 +837,14 @@ export function KitManagement() {
                         <p className="text-zinc-400 mt-2 font-medium">نظام متكامل لتوزيع الألبسة وتتبع حياة العتاد لكل لاعب بوضوح واحترافية.</p>
                     </div>
                     <div className="flex flex-wrap gap-3">
+                        <Button 
+                          onClick={() => setIsBagReportOpen(true)}
+                          className="bg-amber-600 hover:bg-amber-500 text-white font-black px-5 py-2.5 rounded-xl shadow-lg shadow-amber-600/20 transition-all hover:scale-105 active:scale-95 flex items-center gap-2"
+                        >
+                            <Printer className="h-4 w-4" />
+                            طباعة أرقام الحقائب (المحجوزة والمسلمة)
+                        </Button>
+
                         <Button 
                           onClick={() => setIsKitReportOpen(true)}
                           className="bg-sky-600 hover:bg-sky-500 text-white font-black px-5 py-2.5 rounded-xl shadow-lg shadow-sky-600/20 transition-all hover:scale-105 active:scale-95 flex items-center gap-2"
@@ -1512,6 +1592,87 @@ export function KitManagement() {
                 <PaidPlayersKitReportTemplate
                   players={paidPlayersForReport}
                   selectedCategory={reportCategory}
+                  academySettings={academySettings}
+                />
+              </PrintPortal>
+            )}
+
+            {isBagReportOpen && (
+              <PrintPortal
+                isOpen={true}
+                onClose={() => setIsBagReportOpen(false)}
+                title="كشف أرقام الحقائب المحجوزة والمسلمة"
+                fileName={`كشف_أرقام_الحقائب_${bagReportStatus}_${bagReportCategory}`}
+              >
+                {/* Interactive Controls Bar - visible on screen, hidden in print */}
+                <div className="print:hidden mb-4 p-3.5 bg-zinc-900 border border-zinc-800 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs w-full max-w-5xl mx-auto shadow-xl">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {/* Status Filter */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-zinc-400 font-bold">حالة الحقيبة:</span>
+                      <select
+                        value={bagReportStatus}
+                        onChange={(e) => setBagReportStatus(e.target.value as "all" | "delivered" | "reserved")}
+                        className="bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-zinc-100 font-bold focus:outline-none focus:border-amber-500"
+                      >
+                        <option value="all">الكل (المحجوزة والمسلمة)</option>
+                        <option value="delivered">المسلمة فقط</option>
+                        <option value="reserved">المحجوزة فقط</option>
+                      </select>
+                    </div>
+
+                    {/* Category Filter */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-zinc-400 font-bold">الفئة:</span>
+                      <select
+                        value={bagReportCategory}
+                        onChange={(e) => setBagReportCategory(e.target.value)}
+                        className="bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-zinc-100 font-bold focus:outline-none focus:border-amber-500"
+                      >
+                        <option value="all">جميع الفئات</option>
+                        {availableCategories.map(cat => (
+                          <option key={cat} value={cat}>فئة {cat}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Sort Order */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-zinc-400 font-bold">الترتيب:</span>
+                      <select
+                        value={bagReportSort}
+                        onChange={(e) => setBagReportSort(e.target.value as "bag_asc" | "category")}
+                        className="bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-zinc-100 font-bold focus:outline-none focus:border-amber-500"
+                      >
+                        <option value="bag_asc">حسب رقم الحقيبة (تصاعدي)</option>
+                        <option value="category">حسب الفئة ثم رقم الحقيبة</option>
+                      </select>
+                    </div>
+
+                    {/* Max Bag Range for Unreserved calculation */}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-zinc-400 font-bold">نطاق الأرقام إلى:</span>
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder={maxIssuedBagNumber ? String(maxIssuedBagNumber) : "تلقائي"}
+                        value={bagReportMaxRange}
+                        onChange={(e) => setBagReportMaxRange(e.target.value)}
+                        className="w-20 bg-zinc-950 border border-zinc-700 rounded-xl px-2.5 py-1.5 text-zinc-100 font-bold font-mono focus:outline-none focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="text-amber-400 font-bold bg-amber-500/10 px-3 py-1.5 rounded-xl border border-amber-500/20">
+                    إجمالي الحقائب المعروضة: {bagRecordsForReport.length} حقيبة
+                  </div>
+                </div>
+
+                <BagNumbersReportTemplate
+                  records={bagRecordsForReport}
+                  unreservedNumbers={unreservedBagNumbers}
+                  selectedStatus={bagReportStatus}
+                  selectedCategory={bagReportCategory}
                   academySettings={academySettings}
                 />
               </PrintPortal>
