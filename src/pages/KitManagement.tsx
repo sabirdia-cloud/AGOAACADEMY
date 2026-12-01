@@ -651,26 +651,36 @@ export function KitManagement() {
     }, [players]);
 
     const bagRecordsForReport: BagNumberRecord[] = useMemo(() => {
-        return (kits || [])
-            .map((k: any) => {
-                const bagNum = extractKitNumber(k.notes);
-                if (!bagNum) return null;
-                const p = getPlayerInfo(k.player_id);
-                const status: "delivered" | "reserved" = k.status === "reserved" ? "reserved" : "delivered";
-                return {
-                    id: k.id,
-                    bagNumber: bagNum,
-                    playerName: p.name,
-                    category: (p.category || "غير محدد").trim(),
-                    uniformSize: p.kit_size || "—",
-                    items: k.items || "—",
-                    date: k.distributed_at || "—",
-                    status,
-                    statusLabel: status === "reserved" ? "محجوزة" : "مسلمة",
-                    notes: cleanNotes(k.notes),
-                } as BagNumberRecord;
-            })
-            .filter((r): r is BagNumberRecord => Boolean(r))
+        const dedupedMap = new Map<string, BagNumberRecord>();
+
+        (kits || []).forEach((k: any) => {
+            const rawBagNum = extractKitNumber(k.notes);
+            const normBagNum = normalizeBagNumber(rawBagNum);
+            if (!normBagNum) return;
+
+            const p = getPlayerInfo(k.player_id);
+            const status: "delivered" | "reserved" = k.status === "reserved" ? "reserved" : "delivered";
+            const record: BagNumberRecord = {
+                id: k.id,
+                bagNumber: normBagNum,
+                playerName: p.name,
+                category: (p.category || "غير محدد").trim(),
+                uniformSize: p.kit_size || "—",
+                items: k.items || "—",
+                date: k.distributed_at || "—",
+                status,
+                statusLabel: status === "reserved" ? "محجوزة" : "مسلمة",
+                notes: cleanNotes(k.notes),
+            };
+
+            const existing = dedupedMap.get(normBagNum);
+            // Keep one entry per normalized bag number (03, 003, 3 -> 3), preferring delivered over reserved or newer id
+            if (!existing || (existing.status === "reserved" && status === "delivered") || (existing.status === status && k.id > existing.id)) {
+                dedupedMap.set(normBagNum, record);
+            }
+        });
+
+        return Array.from(dedupedMap.values())
             .filter((r) => {
                 if (bagReportStatus !== "all" && r.status !== bagReportStatus) return false;
                 if (bagReportCategory !== "all" && r.category !== bagReportCategory) return false;
