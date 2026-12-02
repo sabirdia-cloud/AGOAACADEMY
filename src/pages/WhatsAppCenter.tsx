@@ -27,7 +27,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 
-type AudienceMode = "all" | "category" | "team" | "custom";
+type AudienceMode = "all" | "category" | "team" | "half_paid" | "custom";
 type MessageType = "training" | "match" | "alert" | "general";
 
 interface ParentRecipient {
@@ -41,6 +41,8 @@ interface ParentRecipient {
   teamIds: number[];
   teamNames: string[];
   playerNames: string[];
+  hasHalfOnly: boolean;
+  halfOnlyPlayers: string[];
 }
 
 const MESSAGE_TEMPLATES: Record<MessageType, { label: string; icon: any; color: string; sample: string }> = {
@@ -88,6 +90,7 @@ export function WhatsAppCenter() {
   const [parents, setParents] = useState<any[]>([]);
   const [players, setPlayers] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
+  const [subscriptions, setSubscriptions] = useState<any[]>([]);
   const [logs, setLogs] = useState<any[]>([]);
   const [tableMissing, setTableMissing] = useState(false);
   const [kapsoStatus, setKapsoStatus] = useState<{
@@ -105,6 +108,8 @@ export function WhatsAppCenter() {
   const [audienceMode, setAudienceMode] = useState<AudienceMode>("all");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedTeamIds, setSelectedTeamIds] = useState<number[]>([]);
+  const [teamCategoryFilter, setTeamCategoryFilter] = useState<string>("all");
+  const [halfPaidCategoryFilter, setHalfPaidCategoryFilter] = useState<string>("all");
   const [selectedRecipientKeys, setSelectedRecipientKeys] = useState<string[]>([]);
   const [recipientSearch, setRecipientSearch] = useState("");
 
@@ -127,10 +132,11 @@ export function WhatsAppCenter() {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      const [parentsRes, playersRes, teamsRes, logsRes, configRes] = await Promise.all([
+      const [parentsRes, playersRes, teamsRes, subsRes, logsRes, configRes] = await Promise.all([
         api.getParents().catch(() => []),
         api.getPlayers().catch(() => []),
         api.getTeams().catch(() => []),
+        api.getSubscriptions().catch(() => []),
         api.getWhatsAppLogs(250).catch(() => ({ logs: [], tableMissing: false })),
         api.checkKapsoWhatsAppConfig().catch(() => ({ configured: false, reachable: false })),
       ]);
@@ -138,6 +144,7 @@ export function WhatsAppCenter() {
       setParents(parentsRes || []);
       setPlayers(playersRes || []);
       setTeams(teamsRes || []);
+      setSubscriptions(subsRes || []);
       setLogs(logsRes.logs || []);
       setTableMissing(Boolean(logsRes.tableMissing));
       setKapsoStatus({
@@ -163,6 +170,36 @@ export function WhatsAppCenter() {
     const parentById = new Map<number, any>();
     (parents || []).forEach((p: any) => parentById.set(Number(p.id), p));
 
+    // Precompute player payment status: half-only means totalPaid < 10000 and has a 5000 / نصف payment
+    const halfOnlyPlayerIds = new Set<number>();
+    const subsByPlayer = new Map<number, any[]>();
+    (subscriptions || []).forEach((s: any) => {
+      const pid = Number(s.player_id);
+      if (!pid) return;
+      const arr = subsByPlayer.get(pid) || [];
+      arr.push(s);
+      subsByPlayer.set(pid, arr);
+    });
+    subsByPlayer.forEach((pSubs, pid) => {
+      const isExempt = pSubs.some(
+        (s: any) =>
+          (s.plan_name &&
+            (s.plan_name.includes("معفى") ||
+              s.plan_name.includes("خاصة") ||
+              s.plan_name.includes("إعفاء") ||
+              s.plan_name.includes("منحة"))) ||
+          s.status === "معفى"
+      );
+      if (isExempt) return;
+      const totalPaid = pSubs.reduce((sum: number, s: any) => sum + (Number(s.amount) || 0), 0);
+      const hasHalfPlan = pSubs.some(
+        (s: any) => (s.plan_name && s.plan_name.includes("نصف")) || Number(s.amount) === 5000
+      );
+      if (totalPaid < 10000 && (hasHalfPlan || totalPaid === 5000)) {
+        halfOnlyPlayerIds.add(pid);
+      }
+    });
+
     const mapByPhone = new Map<string, ParentRecipient>();
 
     const upsertRecipient = (
@@ -180,6 +217,7 @@ export function WhatsAppCenter() {
       const existing = mapByPhone.get(norm);
       const tObj = teamId ? teamById.get(Number(teamId)) : null;
       const tName = tObj?.name || tObj?.team_name || (teamId ? `فوج #${teamId}` : "");
+      const isHalfOnly = Boolean(playerId && halfOnlyPlayerIds.has(Number(playerId)));
 
       if (!existing) {
         mapByPhone.set(norm, {
@@ -193,6 +231,8 @@ export function WhatsAppCenter() {
           teamIds: teamId ? [Number(teamId)] : [],
           teamNames: tName ? [tName] : [],
           playerNames: playerName ? [playerName] : [],
+          hasHalfOnly: isHalfOnly,
+          halfOnlyPlayers: isHalfOnly && playerName ? [playerName] : [],
         });
       } else {
         if (!existing.parent_id && parentId) existing.parent_id = parentId;
@@ -209,6 +249,12 @@ export function WhatsAppCenter() {
         }
         if (playerName && !existing.playerNames.includes(playerName)) {
           existing.playerNames.push(playerName);
+        }
+        if (isHalfOnly) {
+          existing.hasHalfOnly = true;
+          if (playerName && !existing.halfOnlyPlayers.includes(playerName)) {
+            existing.halfOnlyPlayers.push(playerName);
+          }
         }
       }
     };
@@ -240,7 +286,7 @@ export function WhatsAppCenter() {
     });
 
     return Array.from(mapByPhone.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [parents, players, teams]);
+  }, [parents, players, teams, subscriptions]);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
@@ -265,11 +311,25 @@ export function WhatsAppCenter() {
         r.teamIds.some((tid) => selectedTeamIds.includes(tid))
       );
     }
+    if (audienceMode === "half_paid") {
+      return allRecipients.filter(
+        (r) =>
+          r.hasHalfOnly &&
+          (halfPaidCategoryFilter === "all" || r.categories.includes(halfPaidCategoryFilter))
+      );
+    }
     if (audienceMode === "custom") {
       return allRecipients.filter((r) => selectedRecipientKeys.includes(r.key));
     }
     return [];
-  }, [allRecipients, audienceMode, selectedCategories, selectedTeamIds, selectedRecipientKeys]);
+  }, [
+    allRecipients,
+    audienceMode,
+    selectedCategories,
+    selectedTeamIds,
+    halfPaidCategoryFilter,
+    selectedRecipientKeys,
+  ]);
 
   // Filtered custom list for manual picking
   const filteredCustomRecipients = useMemo(() => {
@@ -523,7 +583,8 @@ export function WhatsAppCenter() {
               {[
                 { id: "all", label: "جميع الأولياء" },
                 { id: "category", label: "فئات معينة" },
-                { id: "team", label: "أفواج معينة" },
+                { id: "team", label: "فوج معين (تحديد الفئة والفوج)" },
+                { id: "half_paid", label: "مسددو نصف الدفعة فقط (5,000 دج)" },
                 { id: "custom", label: "مستلمين محددين" },
               ].map((m) => (
                 <button
@@ -532,8 +593,11 @@ export function WhatsAppCenter() {
                   onClick={() => setAudienceMode(m.id as AudienceMode)}
                   className={cn(
                     "py-2.5 px-3 rounded-xl text-xs font-black border transition-all",
+                    m.id === "half_paid" && "col-span-2",
                     audienceMode === m.id
-                      ? "bg-emerald-500 text-black border-emerald-400 shadow-lg shadow-emerald-500/20"
+                      ? m.id === "half_paid"
+                        ? "bg-amber-500 text-black border-amber-400 shadow-lg shadow-amber-500/20"
+                        : "bg-emerald-500 text-black border-emerald-400 shadow-lg shadow-emerald-500/20"
                       : "bg-zinc-950 text-zinc-300 border-zinc-800 hover:border-zinc-700"
                   )}
                 >
@@ -552,6 +616,7 @@ export function WhatsAppCenter() {
                   ) : (
                     availableCategories.map((cat) => {
                       const active = selectedCategories.includes(cat);
+                      const count = allRecipients.filter((r) => r.categories.includes(cat)).length;
                       return (
                         <button
                           key={cat}
@@ -566,6 +631,7 @@ export function WhatsAppCenter() {
                         >
                           {active && <Check className="h-3.5 w-3.5" />}
                           فئة {cat}
+                          <span className="text-[10px] opacity-75">({count})</span>
                         </button>
                       );
                     })
@@ -574,36 +640,99 @@ export function WhatsAppCenter() {
               </div>
             )}
 
-            {/* Team / Group Picker */}
+            {/* Team / Group Picker (Distinguishes Category & Specific Group) */}
             {audienceMode === "team" && (
-              <div className="bg-zinc-950/70 border border-zinc-800 rounded-2xl p-4 space-y-2.5">
-                <p className="text-xs font-bold text-zinc-400">اختر الأفواج المستهدفة:</p>
+              <div className="bg-zinc-950/70 border border-zinc-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-zinc-400">1. صفِّ حسب الفئة ثم اختر الفوج:</p>
+                  <select
+                    value={teamCategoryFilter}
+                    onChange={(e) => setTeamCategoryFilter(e.target.value)}
+                    className="bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-1 text-xs text-zinc-100 font-bold focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="all">جميع الفئات</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        فئة {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="flex flex-wrap gap-2 max-h-56 overflow-y-auto">
                   {teams.length === 0 ? (
                     <span className="text-xs text-zinc-500">لا توجد أفواج مسجلة</span>
                   ) : (
-                    teams.map((t: any) => {
-                      const tid = Number(t.team_id);
-                      const active = selectedTeamIds.includes(tid);
-                      return (
-                        <button
-                          key={tid}
-                          type="button"
-                          onClick={() => toggleTeam(tid)}
-                          className={cn(
-                            "px-3 py-1.5 rounded-xl text-xs font-black border flex items-center gap-1.5 transition",
-                            active
-                              ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
-                              : "bg-zinc-900 text-zinc-400 border-zinc-800 hover:text-zinc-200"
-                          )}
-                        >
-                          {active && <Check className="h-3.5 w-3.5" />}
-                          {t.name || t.team_name} {t.category ? `(${t.category})` : ""}
-                        </button>
-                      );
-                    })
+                    teams
+                      .filter((t: any) => {
+                        if (teamCategoryFilter === "all") return true;
+                        return String(t.category || "").trim() === teamCategoryFilter;
+                      })
+                      .map((t: any) => {
+                        const tid = Number(t.team_id);
+                        const active = selectedTeamIds.includes(tid);
+                        const groupCount = allRecipients.filter((r) => r.teamIds.includes(tid)).length;
+                        const catLabel = t.category ? `فئة ${t.category}` : "بدون فئة";
+                        return (
+                          <button
+                            key={tid}
+                            type="button"
+                            onClick={() => toggleTeam(tid)}
+                            className={cn(
+                              "px-3 py-2 rounded-xl text-xs font-black border flex items-center gap-2 transition text-right",
+                              active
+                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+                                : "bg-zinc-900 text-zinc-300 border-zinc-800 hover:text-white"
+                            )}
+                          >
+                            {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                            <span>
+                              <span className="text-amber-400">{catLabel}</span>
+                              {" — "}
+                              <span>{t.name || t.team_name}</span>
+                              <span className="text-[10px] text-zinc-400 mr-1">({groupCount})</span>
+                            </span>
+                          </button>
+                        );
+                      })
                   )}
                 </div>
+              </div>
+            )}
+
+            {/* Half-Paid Only (5,000 DZD) Picker */}
+            {audienceMode === "half_paid" && (
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-black text-amber-300">
+                    الأولياء المسددون لنصف الدفعة الأولى فقط (5,000 دج) ولم يكملوا البقية:
+                  </p>
+                  <select
+                    value={halfPaidCategoryFilter}
+                    onChange={(e) => setHalfPaidCategoryFilter(e.target.value)}
+                    className="bg-zinc-900 border border-zinc-700 rounded-xl px-2.5 py-1 text-xs text-zinc-100 font-bold focus:outline-none focus:border-amber-500"
+                  >
+                    <option value="all">جميع الفئات</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        فئة {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMessageType("alert");
+                    setMessageBody(
+                      "السلام عليكم ولي الأمر {name}،\nنذكركم بلطف بتسوية النصف الثاني المتبقي من الدفعة الأولى (5,000 دج) الخاص بابنكم في أكاديمية أجيال وادي العثمانية AGOA.\nشكراً لتعاونكم الدائم."
+                    );
+                  }}
+                  className="w-full py-2 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-black transition"
+                >
+                  تعبئة رسالة تذكير بتكملة النصف الثاني (5,000 دج) تلقائياً
+                </button>
               </div>
             )}
 

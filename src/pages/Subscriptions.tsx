@@ -269,7 +269,7 @@ export function Subscriptions() {
       if (!isPaid && !isExempt) return false;
 
       const hasHalfPlan = pSubs.some((s: any) => (s.plan_name && s.plan_name.includes('نصف')) || Number(s.amount) === 5000);
-      const isFullPaid = totalPaid >= 10000 && !hasHalfPlan;
+      const isFullPaid = totalPaid >= 10000;
       const isHalfPaid = (hasHalfPlan || totalPaid === 5000) && !isFullPaid;
 
       if (sheetPaymentType === 'full' && !isFullPaid) return false;
@@ -286,7 +286,7 @@ export function Subscriptions() {
         (s.plan_name && (s.plan_name.includes('معفى') || s.plan_name.includes('خاصة') || s.plan_name.includes('إعفاء'))) ||
         s.status === 'معفى'
       );
-      const isFull = totalPaid >= 10000 && !hasHalfPlan;
+      const isFull = totalPaid >= 10000;
       const isHalf = (hasHalfPlan || totalPaid === 5000) && !isFull;
       const paymentStatus = isExempt ? 'معفى' : isFull ? `دفعة كاملة (${totalPaid} دج)` : isHalf ? `نصف دفعة (${totalPaid} دج)` : `${totalPaid} دج`;
 
@@ -357,7 +357,7 @@ export function Subscriptions() {
       (s.plan_name && s.plan_name.includes('نصف')) || Number(s.amount) === 5000
     );
 
-    if (totalPaid >= 10000 && !hasHalfPlan) {
+    if (totalPaid >= 10000) {
       return {
         status: 'full_first' as const,
         statusLabel: 'الدفعة الأولى كاملة',
