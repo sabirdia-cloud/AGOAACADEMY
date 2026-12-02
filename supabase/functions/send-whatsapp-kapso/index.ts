@@ -70,7 +70,6 @@ async function sendViaKapso(
     headers: {
       "Content-Type": "application/json",
       "X-API-Key": apiKey,
-      "Authorization": `Bearer ${apiKey}`,
     },
     body: JSON.stringify({
       messaging_product: "whatsapp",
@@ -84,14 +83,23 @@ async function sendViaKapso(
     }),
   });
 
-  const payload = await response.json().catch(() => ({}));
+  const rawText = await response.text().catch(() => "");
+  let payload: any = {};
+  try {
+    payload = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    payload = { raw: rawText };
+  }
+
   if (!response.ok) {
     const errMsg =
       payload?.error?.message ||
+      (typeof payload?.error === "string" ? payload.error : "") ||
       payload?.message ||
       payload?.detail ||
+      payload?.raw ||
       `HTTP ${response.status}`;
-    return { ok: false, error: String(errMsg) };
+    return { ok: false, error: `HTTP ${response.status}: ${String(errMsg)}` };
   }
 
   const messageId = payload?.messages?.[0]?.id || payload?.id || null;
@@ -104,12 +112,13 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const kapsoApiKey = Deno.env.get("KAPSO_API_KEY") ?? "";
-    const kapsoPhoneNumberId = Deno.env.get("KAPSO_PHONE_NUMBER_ID") ?? "";
-    const kapsoBaseUrl =
-      Deno.env.get("KAPSO_API_BASE_URL") ?? "https://api.kapso.ai/meta/whatsapp/v21.0";
+    const supabaseUrl = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+    const serviceRoleKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+    const kapsoApiKey = (Deno.env.get("KAPSO_API_KEY") ?? "").trim();
+    const kapsoPhoneNumberId = (Deno.env.get("KAPSO_PHONE_NUMBER_ID") ?? "").trim();
+    const kapsoBaseUrl = (
+      Deno.env.get("KAPSO_API_BASE_URL") ?? "https://api.kapso.ai/meta/whatsapp/v24.0"
+    ).trim();
 
     const supabase = createClient(supabaseUrl, serviceRoleKey);
     const body = await req.json().catch(() => ({}));
