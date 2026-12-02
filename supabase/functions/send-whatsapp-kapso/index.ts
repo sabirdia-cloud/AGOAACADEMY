@@ -10,7 +10,13 @@
 //   KAPSO_API_BASE_URL (default: https://api.kapso.ai/meta/whatsapp/v21.0)
 // ==============================================================================
 
+// @ts-ignore: Deno URL import resolved at runtime by Supabase Edge Runtime
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+declare const Deno: {
+  env: { get(key: string): string | undefined };
+  serve(handler: (req: Request) => Response | Promise<Response>): void;
+};
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
