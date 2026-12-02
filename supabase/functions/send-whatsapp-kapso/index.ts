@@ -1,0 +1,342 @@
+// ==============================================================================
+// Supabase Edge Function: send-whatsapp-kapso
+// Sends individual automated WhatsApp messages via Kapso WhatsApp API,
+// prevents duplicates, and logs sent/delivered/failed statuses in Supabase.
+//
+// Required Supabase Secrets:
+//   KAPSO_API_KEY
+//   KAPSO_PHONE_NUMBER_ID
+// Optional Secret:
+//   KAPSO_API_BASE_URL (default: https://api.kapso.ai/meta/whatsapp/v21.0)
+// ==============================================================================
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+interface RecipientPayload {
+  parent_id?: number | null;
+  player_id?: number | null;
+  name: string;
+  phone: string;
+  category?: string | null;
+  team_name?: string | null;
+}
+
+function normalizePhone(raw: string): string {
+  let digits = (raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  // Strip leading 00 international prefix
+  if (digits.startsWith("00")) {
+    digits = digits.slice(2);
+  }
+  // Convert Algerian local 10-digit mobile/landline starting with 0 (e.g. 05/06/07...) to 213...
+  if (digits.startsWith("0") && digits.length === 10) {
+    digits = "213" + digits.slice(1);
+  }
+  return digits;
+}
+
+async function buildDedupKey(phone: string, messageType: string, messageBody: string): Promise<string> {
+  const day = new Date().toISOString().slice(0, 10);
+  const raw = `${phone}|${messageType}|${messageBody.trim()}|${day}`;
+  const data = new TextEncoder().encode(raw);
+  const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+
+async function sendViaKapso(
+  apiBaseUrl: string,
+  phoneNumberId: string,
+  apiKey: string,
+  toPhone: string,
+  textBody: string
+): Promise<{ ok: boolean; messageId?: string; error?: string }> {
+  const url = `${apiBaseUrl.replace(/\/$/, "")}/${phoneNumberId}/messages`;
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": apiKey,
+      "Authorization": `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      recipient_type: "individual",
+      to: toPhone,
+      type: "text",
+      text: {
+        preview_url: false,
+        body: textBody,
+      },
+    }),
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const errMsg =
+      payload?.error?.message ||
+      payload?.message ||
+      payload?.detail ||
+      `HTTP ${response.status}`;
+    return { ok: false, error: String(errMsg) };
+  }
+
+  const messageId = payload?.messages?.[0]?.id || payload?.id || null;
+  return { ok: true, messageId: messageId ? String(messageId) : undefined };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const kapsoApiKey = Deno.env.get("KAPSO_API_KEY") ?? "";
+    const kapsoPhoneNumberId = Deno.env.get("KAPSO_PHONE_NUMBER_ID") ?? "";
+    const kapsoBaseUrl =
+      Deno.env.get("KAPSO_API_BASE_URL") ?? "https://api.kapso.ai/meta/whatsapp/v21.0";
+
+    const supabase = createClient(supabaseUrl, serviceRoleKey);
+    const body = await req.json().catch(() => ({}));
+    const action = body?.action || "send_batch";
+
+    // 1. Check whether Kapso secrets are configured (without exposing secrets)
+    if (action === "check_config") {
+      return new Response(
+        JSON.stringify({
+          configured: Boolean(kapsoApiKey && kapsoPhoneNumberId),
+          hasApiKey: Boolean(kapsoApiKey),
+          hasPhoneNumberId: Boolean(kapsoPhoneNumberId),
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // 2. Kapso delivery status webhook update (if configured in Kapso dashboard)
+    if (action === "webhook_status") {
+      const statuses = body?.entry?.[0]?.changes?.[0]?.value?.statuses || body?.statuses || [];
+      for (const st of statuses) {
+        if (!st?.id) continue;
+        const mappedStatus =
+          st.status === "delivered" || st.status === "read"
+            ? "delivered"
+            : st.status === "failed"
+            ? "failed"
+            : "sent";
+
+        const updateData: Record<string, unknown> = { status: mappedStatus };
+        if (mappedStatus === "delivered") {
+          updateData.delivered_at = new Date().toISOString();
+        }
+        if (mappedStatus === "failed" && st?.errors?.[0]?.title) {
+          updateData.error_message = st.errors[0].title;
+        }
+        await supabase
+          .from("whatsapp_message_logs")
+          .update(updateData)
+          .eq("kapso_message_id", st.id);
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Ensure Kapso credentials exist before any real send or retry
+    if (!kapsoApiKey || !kapsoPhoneNumberId) {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          error:
+            "مفاتيح Kapso WhatsApp API غير مفعلة بعد في Supabase Secrets (KAPSO_API_KEY و KAPSO_PHONE_NUMBER_ID).",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // 3. Retry failed messages
+    if (action === "retry_failed") {
+      const logIds: number[] = Array.isArray(body?.logIds) ? body.logIds : [];
+      if (logIds.length === 0) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "لم يتم تحديد أي رسائل لإعادة الإرسال." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { data: failedLogs, error: fetchErr } = await supabase
+        .from("whatsapp_message_logs")
+        .select("*")
+        .in("id", logIds)
+        .eq("status", "failed");
+
+      if (fetchErr) throw fetchErr;
+
+      let sentCount = 0;
+      let failedCount = 0;
+
+      for (const row of failedLogs || []) {
+        const res = await sendViaKapso(
+          kapsoBaseUrl,
+          kapsoPhoneNumberId,
+          kapsoApiKey,
+          row.phone,
+          row.message_body
+        );
+
+        if (res.ok) {
+          sentCount++;
+          await supabase
+            .from("whatsapp_message_logs")
+            .update({
+              status: "sent",
+              kapso_message_id: res.messageId || null,
+              error_message: null,
+              attempts: (row.attempts || 1) + 1,
+              sent_at: new Date().toISOString(),
+            })
+            .eq("id", row.id);
+        } else {
+          failedCount++;
+          await supabase
+            .from("whatsapp_message_logs")
+            .update({
+              status: "failed",
+              error_message: res.error || "فشل إعادة الإرسال",
+              attempts: (row.attempts || 1) + 1,
+            })
+            .eq("id", row.id);
+        }
+      }
+
+      return new Response(
+        JSON.stringify({ ok: true, sentCount, failedCount, totalRetried: (failedLogs || []).length }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // 4. Send batch individually to each recipient with duplicate prevention
+    const recipients: RecipientPayload[] = Array.isArray(body?.recipients) ? body.recipients : [];
+    const messageTemplate = String(body?.message || "").trim();
+    const messageType = String(body?.messageType || "general");
+    const batchId = String(body?.batchId || `batch-${Date.now()}`);
+    const preventDuplicates = body?.preventDuplicates !== false;
+
+    if (!messageTemplate || recipients.length === 0) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "يرجى إدخال نص الرسالة واختيار مستلم واحد على الأقل." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Deduplicate recipients within the same batch by normalized phone
+    const uniqueRecipientsMap = new Map<string, RecipientPayload & { normalizedPhone: string }>();
+    for (const r of recipients) {
+      const norm = normalizePhone(r.phone);
+      if (!norm || norm.length < 8) continue;
+      if (!uniqueRecipientsMap.has(norm)) {
+        uniqueRecipientsMap.set(norm, { ...r, normalizedPhone: norm });
+      }
+    }
+
+    const uniqueRecipients = Array.from(uniqueRecipientsMap.values());
+    let sentCount = 0;
+    let failedCount = 0;
+    let skippedDuplicateCount = 0;
+
+    for (const r of uniqueRecipients) {
+      const personalizedMessage = messageTemplate.replace(/\{name\}/g, r.name || "ولي الأمر");
+      const dedupKey = await buildDedupKey(r.normalizedPhone, messageType, personalizedMessage);
+
+      if (preventDuplicates) {
+        const { data: existingDup } = await supabase
+          .from("whatsapp_message_logs")
+          .select("id")
+          .eq("dedup_key", dedupKey)
+          .in("status", ["sent", "delivered"])
+          .limit(1)
+          .maybeSingle();
+
+        if (existingDup) {
+          skippedDuplicateCount++;
+          continue;
+        }
+      }
+
+      const sendRes = await sendViaKapso(
+        kapsoBaseUrl,
+        kapsoPhoneNumberId,
+        kapsoApiKey,
+        r.normalizedPhone,
+        personalizedMessage
+      );
+
+      if (sendRes.ok) {
+        sentCount++;
+        await supabase.from("whatsapp_message_logs").insert([
+          {
+            batch_id: batchId,
+            dedup_key: dedupKey,
+            parent_id: r.parent_id ?? null,
+            player_id: r.player_id ?? null,
+            recipient_name: r.name || "ولي أمر",
+            phone: r.normalizedPhone,
+            category: r.category ?? null,
+            team_name: r.team_name ?? null,
+            message_type: messageType,
+            message_body: personalizedMessage,
+            status: "sent",
+            kapso_message_id: sendRes.messageId || null,
+            attempts: 1,
+            sent_at: new Date().toISOString(),
+          },
+        ]);
+      } else {
+        failedCount++;
+        await supabase.from("whatsapp_message_logs").insert([
+          {
+            batch_id: batchId,
+            dedup_key: dedupKey,
+            parent_id: r.parent_id ?? null,
+            player_id: r.player_id ?? null,
+            recipient_name: r.name || "ولي أمر",
+            phone: r.normalizedPhone,
+            category: r.category ?? null,
+            team_name: r.team_name ?? null,
+            message_type: messageType,
+            message_body: personalizedMessage,
+            status: "failed",
+            error_message: sendRes.error || "تعذر الإرسال عبر Kapso API",
+            attempts: 1,
+          },
+        ]);
+      }
+    }
+
+    return new Response(
+      JSON.stringify({
+        ok: true,
+        batchId,
+        totalTargeted: uniqueRecipients.length,
+        sentCount,
+        failedCount,
+        skippedDuplicateCount,
+      }),
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : "خطأ غير متوقع في خادم الإرسال";
+    return new Response(
+      JSON.stringify({ ok: false, error: message }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+    );
+  }
+});

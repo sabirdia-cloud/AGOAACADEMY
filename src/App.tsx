@@ -19,6 +19,7 @@ const Reports = lazy(() => import("./pages/Reports").then(m => ({ default: m.Rep
 const Injuries = lazy(() => import("./pages/Injuries").then(m => ({ default: m.Injuries })));
 const Evaluations = lazy(() => import("./pages/Evaluations").then(m => ({ default: m.Evaluations })));
 const Coaches = lazy(() => import("./pages/Coaches").then(m => ({ default: m.Coaches })));
+const WhatsAppCenter = lazy(() => import("./pages/WhatsAppCenter").then(m => ({ default: m.WhatsAppCenter })));
 const CoachPWA = lazy(() => import("./pages/mobile/CoachPWA").then(m => ({ default: m.CoachPWA })));
 const StaffManagement = lazy(() => import("./pages/StaffManagement").then(m => ({ default: m.StaffManagement })));
 const PhysicalMetrics = lazy(() => import("./pages/PhysicalMetrics").then(m => ({ default: m.PhysicalMetrics })));
@@ -164,6 +165,7 @@ function AppContent() {
             <Route path="coach-payroll" element={<CoachPayroll />} />
             <Route path="kits" element={<KitManagement />} />
             <Route path="tournament-pro" element={<TournamentPro />} />
+            <Route path="whatsapp" element={<WhatsAppCenter />} />
           </Route>
 
           <Route path="/player/profile/:id" element={<PlayerPublicProfile />} />

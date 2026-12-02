@@ -30,7 +30,8 @@ import {
   Shirt,
   X,
   Swords,
-  ChevronDown
+  ChevronDown,
+  MessageCircle
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
@@ -93,6 +94,7 @@ const navigationGroupsRaw = [
     items: [
       { name: "sidebar.tournament_pro", href: "/admin/tournament-pro", Icon: Award, roles: ['admin'] },
       { name: "sidebar.reports", href: "/admin/reports", Icon: FileText, roles: ['admin'] },
+      { name: "رسائل WhatsApp", href: "/admin/whatsapp", Icon: MessageCircle, roles: ['admin'] },
       { name: "sidebar.settings", href: "/academy/settings", Icon: Settings, roles: ['admin'] },
     ]
   },

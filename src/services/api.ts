@@ -1961,4 +1961,64 @@ export const api = {
     const { error } = await supabase.from('expense_invoices').delete().eq('id', invoiceId);
     if (error) throw error;
   },
+
+  // --- Kapso WhatsApp Automation (Edge Function + Logs) ---
+  getWhatsAppLogs: async (limit = 200) => {
+    const { data, error } = await supabase
+      .from('whatsapp_message_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) {
+      // Gracefully return empty array if table has not been migrated yet
+      console.warn('getWhatsAppLogs warning:', error.message);
+      return { logs: [], tableMissing: error.code === '42P01' || error.message?.includes('does not exist') };
+    }
+    return { logs: data || [], tableMissing: false };
+  },
+
+  checkKapsoWhatsAppConfig: async () => {
+    const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
+      body: { action: 'check_config' },
+    });
+    if (error) return { configured: false, reachable: false, error: error.message };
+    return { ...data, reachable: true };
+  },
+
+  sendWhatsAppBatch: async (payload: {
+    recipients: Array<{
+      parent_id?: number | null;
+      player_id?: number | null;
+      name: string;
+      phone: string;
+      category?: string | null;
+      team_name?: string | null;
+    }>;
+    message: string;
+    messageType: 'training' | 'match' | 'alert' | 'general';
+    preventDuplicates?: boolean;
+  }) => {
+    const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
+      body: {
+        action: 'send_batch',
+        batchId: `batch-${Date.now()}`,
+        ...payload,
+      },
+    });
+    if (error) throw new Error(error.message || 'فشل الاتصال بخدمة الإرسال في Supabase Edge Function');
+    if (data && data.ok === false) throw new Error(data.error || 'تعذر إرسال الرسائل عبر Kapso');
+    return data;
+  },
+
+  retryFailedWhatsAppLogs: async (logIds: number[]) => {
+    const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
+      body: {
+        action: 'retry_failed',
+        logIds,
+      },
+    });
+    if (error) throw new Error(error.message || 'فشل الاتصال بخدمة إعادة الإرسال');
+    if (data && data.ok === false) throw new Error(data.error || 'تعذر إعادة إرسال الرسائل الفاشلة');
+    return data;
+  },
 };
