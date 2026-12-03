@@ -232,12 +232,22 @@ export default async function handler(req: any, res: any) {
       let failedCount = 0;
 
       for (const row of failedLogs || []) {
+        const tplMatch = String(row.message_body || "").match(
+          /^\[قالب:\s*([^\s(]+)\s*\(([^)]+)\)\](?:\s*-\s*([\s\S]*))?$/
+        );
         const result = await sendViaKapso(
           kapsoBaseUrl,
           kapsoPhoneNumberId,
           kapsoApiKey,
           row.phone,
-          row.message_body
+          row.message_body,
+          tplMatch
+            ? {
+                name: tplMatch[1],
+                language: tplMatch[2],
+                params: row.recipient_name ? [row.recipient_name] : [],
+              }
+            : null
         );
 
         if (result.ok) {
