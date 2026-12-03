@@ -1962,7 +1962,7 @@ export const api = {
     if (error) throw error;
   },
 
-  // --- Kapso WhatsApp Automation (Edge Function + Logs) ---
+  // --- Kapso WhatsApp Automation (Vercel /api/whatsapp + Supabase Edge Function fallback) ---
   getWhatsAppLogs: async (limit = 200) => {
     const { data, error } = await supabase
       .from('whatsapp_message_logs')
@@ -1977,12 +1977,49 @@ export const api = {
     return { logs: data || [], tableMissing: false };
   },
 
-  checkKapsoWhatsAppConfig: async () => {
+  invokeWhatsAppBackend: async (payload: Record<string, any>) => {
+    // 1. Try secure Vercel Serverless Function (/api/whatsapp) first
+    try {
+      const resp = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const contentType = resp.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await resp.json();
+        // If Vercel API is deployed and configured (or returned a business error), use it
+        if (resp.ok || json?.configured === false || (json?.error && !String(json.error).includes('غير مفعّلة في Vercel'))) {
+          return { data: json, ok: resp.ok, source: 'vercel' };
+        }
+      }
+    } catch {
+      // Fall through to Supabase Edge Function
+    }
+
+    // 2. Fallback to Supabase Edge Function
     const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
-      body: { action: 'check_config' },
+      body: payload,
     });
-    if (error) return { configured: false, reachable: false, error: error.message };
-    return { ...data, reachable: true };
+    if (error) throw new Error(error.message || 'فشل الاتصال بخدمة الإرسال');
+    return { data, ok: data?.ok !== false, source: 'supabase' };
+  },
+
+  checkKapsoWhatsAppConfig: async () => {
+    try {
+      const res = await api.invokeWhatsAppBackend({ action: 'check_config' });
+      return { ...res.data, reachable: true };
+    } catch (err: any) {
+      return { configured: false, reachable: false, error: err?.message };
+    }
+  },
+
+  listKapsoTemplates: async () => {
+    const res = await api.invokeWhatsAppBackend({ action: 'list_templates' });
+    if (!res.ok || res.data?.ok === false) {
+      throw new Error(res.data?.error || 'تعذر جلب القوالب من Kapso');
+    }
+    return res.data?.templates || [];
   },
 
   sendWhatsAppBatch: async (payload: {
@@ -2002,27 +2039,25 @@ export const api = {
     templateLanguage?: string;
     templateParams?: string[];
   }) => {
-    const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
-      body: {
-        action: 'send_batch',
-        batchId: `batch-${Date.now()}`,
-        ...payload,
-      },
+    const res = await api.invokeWhatsAppBackend({
+      action: 'send_batch',
+      batchId: `batch-${Date.now()}`,
+      ...payload,
     });
-    if (error) throw new Error(error.message || 'فشل الاتصال بخدمة الإرسال في Supabase Edge Function');
-    if (data && data.ok === false) throw new Error(data.error || 'تعذر إرسال الرسائل عبر Kapso');
-    return data;
+    if (!res.ok || res.data?.ok === false) {
+      throw new Error(res.data?.error || 'تعذر إرسال الرسائل عبر Kapso');
+    }
+    return res.data;
   },
 
   retryFailedWhatsAppLogs: async (logIds: number[]) => {
-    const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
-      body: {
-        action: 'retry_failed',
-        logIds,
-      },
+    const res = await api.invokeWhatsAppBackend({
+      action: 'retry_failed',
+      logIds,
     });
-    if (error) throw new Error(error.message || 'فشل الاتصال بخدمة إعادة الإرسال');
-    if (data && data.ok === false) throw new Error(data.error || 'تعذر إعادة إرسال الرسائل الفاشلة');
-    return data;
+    if (!res.ok || res.data?.ok === false) {
+      throw new Error(res.data?.error || 'تعذر إعادة إرسال الرسائل الفاشلة');
+    }
+    return res.data;
   },
 };

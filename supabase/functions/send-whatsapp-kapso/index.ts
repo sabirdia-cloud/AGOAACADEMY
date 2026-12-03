@@ -149,6 +149,7 @@ Deno.serve(async (req: Request) => {
     const serviceRoleKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
     const kapsoApiKey = (Deno.env.get("KAPSO_API_KEY") ?? "").trim();
     const kapsoPhoneNumberId = (Deno.env.get("KAPSO_PHONE_NUMBER_ID") ?? "").trim();
+    const kapsoWabaId = (Deno.env.get("KAPSO_WABA_ID") ?? "").trim();
     const kapsoBaseUrl = (
       Deno.env.get("KAPSO_API_BASE_URL") ?? "https://api.kapso.ai/meta/whatsapp/v24.0"
     ).trim();
@@ -164,9 +165,48 @@ Deno.serve(async (req: Request) => {
           configured: Boolean(kapsoApiKey && kapsoPhoneNumberId),
           hasApiKey: Boolean(kapsoApiKey),
           hasPhoneNumberId: Boolean(kapsoPhoneNumberId),
+          hasWabaId: Boolean(kapsoWabaId),
+          phoneNumberId: kapsoPhoneNumberId || null,
+          wabaId: kapsoWabaId || null,
+          backend: "supabase",
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
+    }
+
+    // 1b. List approved templates from Kapso WABA
+    if (action === "list_templates") {
+      if (!kapsoApiKey || !kapsoWabaId) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "KAPSO_API_KEY أو KAPSO_WABA_ID غير مضبوط." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      const tplRes = await fetch(
+        `${kapsoBaseUrl.replace(/\/$/, "")}/${kapsoWabaId}/message_templates?limit=50`,
+        { headers: { "X-API-Key": kapsoApiKey } }
+      );
+      const tplData = await tplRes.json().catch(() => ({}));
+      if (!tplRes.ok) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: tplData?.error?.message || tplData?.message || `HTTP ${tplRes.status}`,
+          }),
+          { status: tplRes.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+      const templates = (tplData?.data || []).map((t: any) => ({
+        id: t.id,
+        name: t.name,
+        language: t.language,
+        status: t.status,
+        category: t.category,
+        components: t.components || [],
+      }));
+      return new Response(JSON.stringify({ ok: true, templates }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     // 2. Kapso delivery status webhook update (if configured in Kapso dashboard)

@@ -115,9 +115,13 @@ export function WhatsAppCenter() {
 
   // Message composer state
   const [sendMode, setSendMode] = useState<"text" | "template">("template");
-  const [templateName, setTemplateName] = useState("trainning_v2");
+  const [templateName, setTemplateName] = useState("agoa_notice");
   const [templateLanguage, setTemplateLanguage] = useState("ar");
   const [templateParamsText, setTemplateParamsText] = useState("");
+  const [kapsoTemplates, setKapsoTemplates] = useState<any[]>([]);
+  const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
+  const [testPhone, setTestPhone] = useState("0668728928");
+  const [isSendingTest, setIsSendingTest] = useState(false);
   const [messageType, setMessageType] = useState<MessageType>("training");
   const [messageBody, setMessageBody] = useState(MESSAGE_TEMPLATES.training.sample);
   const [preventDuplicates, setPreventDuplicates] = useState(true);
@@ -439,6 +443,74 @@ export function WhatsAppCenter() {
     }
   };
 
+  const handleFetchTemplates = async () => {
+    setIsLoadingTemplates(true);
+    setSendFeedback(null);
+    try {
+      const list = await api.listKapsoTemplates();
+      setKapsoTemplates(list);
+      const firstApproved = list.find((t: any) => t.status === "APPROVED");
+      if (firstApproved) {
+        setTemplateName(firstApproved.name);
+        setTemplateLanguage(firstApproved.language || "ar");
+      }
+      setSendFeedback({
+        type: "info",
+        text: `تم جلب ${list.length} قالب من حساب Kapso (${list.filter((t: any) => t.status === "APPROVED").length} معتمد).`,
+      });
+    } catch (err: any) {
+      setSendFeedback({
+        type: "error",
+        text: err?.message || "تعذر جلب القوالب من Kapso.",
+      });
+    } finally {
+      setIsLoadingTemplates(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    if (!testPhone.trim()) return;
+    setIsSendingTest(true);
+    setSendFeedback(null);
+    try {
+      const parsedTemplateParams = templateParamsText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await api.sendWhatsAppBatch({
+        recipients: [
+          {
+            name: "اختبار الإدارة",
+            phone: testPhone.trim(),
+            category: "اختبار",
+          },
+        ],
+        message: messageBody,
+        messageType,
+        preventDuplicates: false,
+        sendMode,
+        templateName: sendMode === "template" ? templateName.trim() : undefined,
+        templateLanguage: sendMode === "template" ? templateLanguage.trim() : undefined,
+        templateParams: sendMode === "template" ? parsedTemplateParams : undefined,
+      });
+      setSendFeedback({
+        type: res.sentCount > 0 ? "success" : "error",
+        text:
+          res.sentCount > 0
+            ? `تم إرسال رسالة الاختبار بنجاح إلى ${testPhone}.`
+            : "فشل إرسال رسالة الاختبار — راجع تفاصيل الخطأ في جدول السجل بالأسفل.",
+      });
+      await loadData();
+    } catch (err: any) {
+      setSendFeedback({
+        type: "error",
+        text: err?.message || "فشل إرسال رسالة الاختبار.",
+      });
+    } finally {
+      setIsSendingTest(false);
+    }
+  };
+
   const filteredLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
     return (logs || []).filter((l: any) => {
@@ -474,6 +546,9 @@ export function WhatsAppCenter() {
             </h2>
             <p className="text-zinc-400 mt-2 font-medium">
               إرسال فردي وآلي لإشعارات التدريبات والمباريات والتنبيهات إلى أولياء اللاعبين عبر Kapso WhatsApp API.
+            </p>
+            <p className="text-[11px] text-emerald-400/90 mt-1 font-mono" dir="ltr">
+              AGOA_ACADEMY • +1 208-486-5168 • Phone ID: 1509975768875801 • WABA: 1788021182310966
             </p>
           </div>
 
@@ -930,9 +1005,58 @@ export function WhatsAppCenter() {
                     rows={2}
                     value={templateParamsText}
                     onChange={(e) => setTemplateParamsText(e.target.value)}
-                    placeholder={"اتركه فارغاً إذا كان trainning_v2 بدون متغيرات، أو مثلاً:\n{name}\nغداً على الساعة 16:00"}
+                    placeholder={"اتركه فارغاً إذا كان بدون متغيرات، أو مثلاً:\n{name}\nغداً على الساعة 16:00"}
                     className="w-full bg-zinc-950 border border-zinc-800 focus:border-emerald-500 rounded-xl p-2.5 text-xs text-zinc-200 outline-none resize-none"
                   />
+                </div>
+
+                {/* Fetch & pick approved templates from Kapso */}
+                <div className="pt-1 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-zinc-400">القوالب المسجلة في Kapso (WABA):</span>
+                    <button
+                      type="button"
+                      disabled={isLoadingTemplates}
+                      onClick={handleFetchTemplates}
+                      className="px-3 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-[11px] font-black flex items-center gap-1.5 transition"
+                    >
+                      <RefreshCw className={cn("h-3 w-3", isLoadingTemplates && "animate-spin")} />
+                      جلب القوالب المعتمدة
+                    </button>
+                  </div>
+                  {kapsoTemplates.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {kapsoTemplates.map((tpl: any) => (
+                        <button
+                          key={`${tpl.name}-${tpl.language}`}
+                          type="button"
+                          onClick={() => {
+                            setTemplateName(tpl.name);
+                            setTemplateLanguage(tpl.language || "ar");
+                          }}
+                          className={cn(
+                            "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 transition",
+                            templateName === tpl.name && templateLanguage === tpl.language
+                              ? "bg-emerald-500/20 border-emerald-500 text-emerald-200"
+                              : "bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700"
+                          )}
+                        >
+                          <span className="font-mono">{tpl.name}</span>
+                          <span className="text-[10px] opacity-70">({tpl.language})</span>
+                          <span
+                            className={cn(
+                              "px-1.5 py-0.2 rounded text-[9px] font-black",
+                              tpl.status === "APPROVED"
+                                ? "bg-emerald-500/20 text-emerald-400"
+                                : "bg-amber-500/20 text-amber-400"
+                            )}
+                          >
+                            {tpl.status}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -999,8 +1123,29 @@ export function WhatsAppCenter() {
               </div>
             </div>
 
-            {/* Confirm Send Button */}
-            <div className="flex justify-end pt-2">
+            {/* Quick Test Send + Confirm Send Button */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-zinc-800/80">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={testPhone}
+                  onChange={(e) => setTestPhone(e.target.value)}
+                  placeholder="رقم اختبار (مثل 0668728928)"
+                  dir="ltr"
+                  className="w-40 bg-zinc-950 border border-zinc-700 focus:border-sky-500 rounded-xl px-3 py-2 text-xs text-zinc-100 font-mono outline-none"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSendingTest || !testPhone.trim()}
+                  onClick={handleSendTest}
+                  className="border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 font-black text-xs px-4 py-2 rounded-xl flex items-center gap-1.5"
+                >
+                  {isSendingTest ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Phone className="h-3.5 w-3.5" />}
+                  اختبار إرسال
+                </Button>
+              </div>
+
               <Button
                 type="button"
                 disabled={
@@ -1009,7 +1154,7 @@ export function WhatsAppCenter() {
                   (sendMode === "text" ? !messageBody.trim() : !templateName.trim())
                 }
                 onClick={() => setIsConfirmOpen(true)}
-                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black px-8 py-3 rounded-xl shadow-lg shadow-emerald-600/20 flex items-center gap-2"
+                className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black px-8 py-3 rounded-xl shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2"
               >
                 {isSending ? (
                   <>
