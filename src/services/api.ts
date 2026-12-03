@@ -1997,6 +1997,10 @@ export const api = {
     message: string;
     messageType: 'training' | 'match' | 'alert' | 'general';
     preventDuplicates?: boolean;
+    sendMode?: 'text' | 'template';
+    templateName?: string;
+    templateLanguage?: string;
+    templateParams?: string[];
   }) => {
     const { data, error } = await supabase.functions.invoke('send-whatsapp-kapso', {
       body: {

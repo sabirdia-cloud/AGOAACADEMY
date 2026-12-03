@@ -114,6 +114,10 @@ export function WhatsAppCenter() {
   const [recipientSearch, setRecipientSearch] = useState("");
 
   // Message composer state
+  const [sendMode, setSendMode] = useState<"text" | "template">("template");
+  const [templateName, setTemplateName] = useState("trainning_v2");
+  const [templateLanguage, setTemplateLanguage] = useState("ar");
+  const [templateParamsText, setTemplateParamsText] = useState("");
   const [messageType, setMessageType] = useState<MessageType>("training");
   const [messageBody, setMessageBody] = useState(MESSAGE_TEMPLATES.training.sample);
   const [preventDuplicates, setPreventDuplicates] = useState(true);
@@ -374,6 +378,11 @@ export function WhatsAppCenter() {
     setSendFeedback(null);
 
     try {
+      const parsedTemplateParams = templateParamsText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       const res = await api.sendWhatsAppBatch({
         recipients: targetedRecipients.map((r) => ({
           parent_id: r.parent_id,
@@ -386,6 +395,10 @@ export function WhatsAppCenter() {
         message: messageBody,
         messageType,
         preventDuplicates,
+        sendMode,
+        templateName: sendMode === "template" ? templateName.trim() : undefined,
+        templateLanguage: sendMode === "template" ? templateLanguage.trim() : undefined,
+        templateParams: sendMode === "template" ? parsedTemplateParams : undefined,
       });
 
       setSendFeedback({
@@ -847,6 +860,83 @@ export function WhatsAppCenter() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {/* Send Mode Switch: Official Template vs Free Text */}
+            <div className="grid grid-cols-2 gap-2 p-1 bg-zinc-950 border border-zinc-800 rounded-2xl">
+              <button
+                type="button"
+                onClick={() => setSendMode("template")}
+                className={cn(
+                  "py-2 px-3 rounded-xl text-xs font-black transition",
+                  sendMode === "template"
+                    ? "bg-emerald-500 text-black shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                )}
+              >
+                قالب معتمد (إرسال مباشر للجميع)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSendMode("text")}
+                className={cn(
+                  "py-2 px-3 rounded-xl text-xs font-black transition",
+                  sendMode === "text"
+                    ? "bg-sky-500 text-black shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                )}
+              >
+                رسالة نصية حرة (نافذة 24 ساعة)
+              </button>
+            </div>
+
+            {sendMode === "template" && (
+              <div className="bg-emerald-500/5 border border-emerald-500/25 rounded-2xl p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      اسم القالب المعتمد في Kapso / Meta
+                    </label>
+                    <input
+                      type="text"
+                      value={templateName}
+                      onChange={(e) => setTemplateName(e.target.value)}
+                      placeholder="مثال: trainning_v2"
+                      dir="ltr"
+                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-emerald-300 font-mono font-bold outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                      لغة القالب
+                    </label>
+                    <select
+                      value={templateLanguage}
+                      onChange={(e) => setTemplateLanguage(e.target.value)}
+                      dir="ltr"
+                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 rounded-xl px-3 py-2 text-xs text-zinc-100 font-mono font-bold outline-none"
+                    >
+                      <option value="ar">ar (العربية)</option>
+                      <option value="en_US">en_US</option>
+                      <option value="en">en</option>
+                      <option value="fr">fr</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-zinc-400 mb-1">
+                    متغيرات القالب (اختياري — اتركه فارغاً إذا كان القالب بدون {"{{1}}"}، أو اكتب كل متغير في سطر):
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={templateParamsText}
+                    onChange={(e) => setTemplateParamsText(e.target.value)}
+                    placeholder={"اتركه فارغاً إذا كان trainning_v2 بدون متغيرات، أو مثلاً:\n{name}\nغداً على الساعة 16:00"}
+                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-emerald-500 rounded-xl p-2.5 text-xs text-zinc-200 outline-none resize-none"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Message Type Templates */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {(Object.keys(MESSAGE_TEMPLATES) as MessageType[]).map((type) => {
@@ -913,7 +1003,11 @@ export function WhatsAppCenter() {
             <div className="flex justify-end pt-2">
               <Button
                 type="button"
-                disabled={isSending || targetedRecipients.length === 0 || !messageBody.trim()}
+                disabled={
+                  isSending ||
+                  targetedRecipients.length === 0 ||
+                  (sendMode === "text" ? !messageBody.trim() : !templateName.trim())
+                }
                 onClick={() => setIsConfirmOpen(true)}
                 className="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black px-8 py-3 rounded-xl shadow-lg shadow-emerald-600/20 flex items-center gap-2"
               >

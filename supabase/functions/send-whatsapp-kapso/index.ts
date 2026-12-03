@@ -56,14 +56,56 @@ async function buildDedupKey(phone: string, messageType: string, messageBody: st
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
+interface TemplateOptions {
+  name: string;
+  language: string;
+  params?: string[];
+}
+
 async function sendViaKapso(
   apiBaseUrl: string,
   phoneNumberId: string,
   apiKey: string,
   toPhone: string,
-  textBody: string
+  textBody: string,
+  template?: TemplateOptions | null
 ): Promise<{ ok: boolean; messageId?: string; error?: string }> {
   const url = `${apiBaseUrl.replace(/\/$/, "")}/${phoneNumberId}/messages`;
+
+  const requestPayload: Record<string, unknown> = template
+    ? {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: toPhone,
+        type: "template",
+        template: {
+          name: template.name,
+          language: { code: template.language || "ar" },
+          ...(template.params && template.params.length > 0
+            ? {
+                components: [
+                  {
+                    type: "body",
+                    parameters: template.params.map((val) => ({
+                      type: "text",
+                      text: String(val),
+                    })),
+                  },
+                ],
+              }
+            : {}),
+        },
+      }
+    : {
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: toPhone,
+        type: "text",
+        text: {
+          preview_url: false,
+          body: textBody,
+        },
+      };
 
   const response = await fetch(url, {
     method: "POST",
@@ -71,16 +113,7 @@ async function sendViaKapso(
       "Content-Type": "application/json",
       "X-API-Key": apiKey,
     },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: toPhone,
-      type: "text",
-      text: {
-        preview_url: false,
-        body: textBody,
-      },
-    }),
+    body: JSON.stringify(requestPayload),
   });
 
   const rawText = await response.text().catch(() => "");
@@ -244,10 +277,30 @@ Deno.serve(async (req: Request) => {
     const messageType = String(body?.messageType || "general");
     const batchId = String(body?.batchId || `batch-${Date.now()}`);
     const preventDuplicates = body?.preventDuplicates !== false;
+    const sendMode = body?.sendMode === "template" ? "template" : "text";
+    const templateName = String(body?.templateName || "").trim();
+    const templateLanguage = String(body?.templateLanguage || "ar").trim() || "ar";
+    const templateParamsRaw: string[] = Array.isArray(body?.templateParams)
+      ? body.templateParams.map((p: unknown) => String(p ?? "").trim()).filter(Boolean)
+      : [];
 
-    if (!messageTemplate || recipients.length === 0) {
+    if (sendMode === "template" && !templateName) {
       return new Response(
-        JSON.stringify({ ok: false, error: "يرجى إدخال نص الرسالة واختيار مستلم واحد على الأقل." }),
+        JSON.stringify({ ok: false, error: "يرجى إدخال اسم القالب المعتمد (مثل trainning_v2)." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (sendMode === "text" && !messageTemplate) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "يرجى إدخال نص الرسالة." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (recipients.length === 0) {
+      return new Response(
+        JSON.stringify({ ok: false, error: "يرجى اختيار مستلم واحد على الأقل." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -268,7 +321,18 @@ Deno.serve(async (req: Request) => {
     let skippedDuplicateCount = 0;
 
     for (const r of uniqueRecipients) {
-      const personalizedMessage = messageTemplate.replace(/\{name\}/g, r.name || "ولي الأمر");
+      const recipientName = r.name || "ولي الأمر";
+      const personalizedMessage =
+        sendMode === "template"
+          ? `[قالب: ${templateName} (${templateLanguage})]${
+              messageTemplate ? " - " + messageTemplate.replace(/\{name\}/g, recipientName) : ""
+            }`
+          : messageTemplate.replace(/\{name\}/g, recipientName);
+
+      const resolvedTemplateParams = templateParamsRaw.map((p) =>
+        p.replace(/\{name\}/g, recipientName)
+      );
+
       const dedupKey = await buildDedupKey(r.normalizedPhone, messageType, personalizedMessage);
 
       if (preventDuplicates) {
@@ -291,7 +355,14 @@ Deno.serve(async (req: Request) => {
         kapsoPhoneNumberId,
         kapsoApiKey,
         r.normalizedPhone,
-        personalizedMessage
+        personalizedMessage,
+        sendMode === "template"
+          ? {
+              name: templateName,
+              language: templateLanguage,
+              params: resolvedTemplateParams,
+            }
+          : null
       );
 
       if (sendRes.ok) {
