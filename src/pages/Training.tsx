@@ -45,6 +45,7 @@ export function Training() {
   const [waTemplateName, setWaTemplateName] = useState("agoa_notice_v2");
   const [waTemplateParamsText, setWaTemplateParamsText] = useState("{name}");
   const [isSendingWa, setIsSendingWa] = useState(false);
+  const [autoSendKapsoOnSave, setAutoSendKapsoOnSave] = useState(true);
 
   // View & Filter states
   const [viewType, setViewType] = useState<'coaches' | 'weekly' | 'list'>('weekly');
@@ -278,8 +279,39 @@ export function Training() {
         if (newSession && teamId) {
           const team = teams.find(t => t.team_id === teamId);
           const coachName = getCoachName(assignedCoachId);
-          const msg = `تذكير بحصة تدريبية:\nتم برمجة حصة تدريبية لفريق ${team?.category || ''} (${team?.team_name || ''}) مع المدرب ${coachName} يوم ${sessionData.date} من الساعة ${sessionData.start_time} إلى ${sessionData.end_time} في ${sessionData.location}.`;
+          const msg = `تذكير بحصة تدريبية:\n⚽ ${team?.category || ''} (${team?.team_name || ''}) | 👨‍🏫 ${coachName}\n⏰ ${sessionData.date} (${sessionData.start_time} - ${sessionData.end_time}) | 📍 ${sessionData.location || 'الملعب'}`;
           api.notifyParentsOfTeam(teamId, msg, 'تدريب').catch(console.error);
+
+          if (autoSendKapsoOnSave) {
+            const teamPlayers = (players || []).filter((p: any) => Number(p.team_id) === Number(teamId) && p.phone);
+            const recMap = new Map<string, any>();
+            teamPlayers.forEach((p: any) => {
+              const clean = String(p.phone).replace(/\D/g, "");
+              if (clean.length >= 8 && !recMap.has(clean)) {
+                recMap.set(clean, {
+                  parent_id: p.parent_id ? Number(p.parent_id) : null,
+                  player_id: Number(p.player_id),
+                  name: p.father_name || `ولي أمر ${p.name}`,
+                  phone: String(p.phone),
+                  category: p.category || null,
+                  team_name: team?.team_name || null,
+                });
+              }
+            });
+            const recipients = Array.from(recMap.values());
+            if (recipients.length > 0) {
+              api.sendWhatsAppBatch({
+                recipients,
+                message: msg,
+                messageType: 'training',
+                preventDuplicates: false,
+                sendMode: waMode,
+                templateName: waMode === 'template' ? waTemplateName.trim() : undefined,
+                templateLanguage: 'ar',
+                templateParams: waMode === 'template' ? ['{name}'] : undefined,
+              }).catch(console.error);
+            }
+          }
         }
       }
       await loadData();
@@ -1783,6 +1815,18 @@ export function Training() {
               className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none leading-relaxed"
             />
           </div>
+
+          {!editingSession && (
+            <label className="flex items-center gap-2.5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-xs font-bold text-emerald-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoSendKapsoOnSave}
+                onChange={(e) => setAutoSendKapsoOnSave(e.target.checked)}
+                className="accent-emerald-500 rounded"
+              />
+              <span>إرسال إشعار الحصة آلياً عبر Kapso WhatsApp لأولياء الفوج عند الحفظ</span>
+            </label>
+          )}
 
           <div className="pt-3 border-t border-zinc-800 flex justify-end gap-2">
             <Button
