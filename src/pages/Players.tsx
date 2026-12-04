@@ -15,6 +15,7 @@ import { wilayas, algeriaCities } from "@/data/algeria";
 import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import { FUTPlayerCard } from "@/components/FUTPlayerCard";
+import { cn } from "@/lib/utils";
 
 export function Players() {
   const { user } = useAuth();
@@ -101,8 +102,15 @@ export function Players() {
   const [isMessageModalOpen, setIsMessageModalOpen] = useState(false);
   const [selectedPlayerForMessage, setSelectedPlayerForMessage] = useState<any>(null);
   const [messageText, setMessageText] = useState("");
+  const [sendPrivateViaWhatsApp, setSendPrivateViaWhatsApp] = useState(true);
+  const [privateWaMode, setPrivateWaMode] = useState<"template" | "text">("template");
+  const [privateWaTemplate, setPrivateWaTemplate] = useState("agoa_notice_v2");
   const [isBulkWhatsAppOpen, setIsBulkWhatsAppOpen] = useState(false);
   const [bulkMessage, setBulkMessage] = useState("");
+  const [bulkWaMode, setBulkWaMode] = useState<"template" | "text">("template");
+  const [bulkWaTemplate, setBulkWaTemplate] = useState("agoa_notice_v2");
+  const [bulkWaParamsText, setBulkWaParamsText] = useState("{name}");
+  const [isBulkSending, setIsBulkSending] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [futModalPlayer, setFutModalPlayer] = useState<any | null>(null);
 
@@ -328,28 +336,104 @@ export function Players() {
   };
 
   const handleSendMessage = async () => {
-    if (!selectedPlayerForMessage || !messageText.trim()) return;
+    if (!selectedPlayerForMessage) return;
+    if (privateWaMode === "text" && !messageText.trim()) return;
+    if (!sendPrivateViaWhatsApp && !messageText.trim()) return;
+
     setIsSending(true);
     try {
-      await api.notifyParentOfPlayer(selectedPlayerForMessage.player_id, messageText, 'رسالة خاصة');
+      // 1. Send internal parent portal notification if messageText is provided
+      if (messageText.trim()) {
+        await api.notifyParentOfPlayer(selectedPlayerForMessage.player_id, messageText, 'رسالة خاصة');
+      }
+
+      // 2. Send directly via Kapso automated WhatsApp if enabled & phone exists
+      let waInfo = "";
+      if (sendPrivateViaWhatsApp && selectedPlayerForMessage.phone) {
+        const parentName = selectedPlayerForMessage.father_name || `ولي أمر ${selectedPlayerForMessage.name}`;
+        const res = await api.sendWhatsAppBatch({
+          recipients: [
+            {
+              parent_id: selectedPlayerForMessage.parent_id ? Number(selectedPlayerForMessage.parent_id) : null,
+              player_id: Number(selectedPlayerForMessage.player_id),
+              name: parentName,
+              phone: String(selectedPlayerForMessage.phone),
+              category: selectedPlayerForMessage.category || null,
+            },
+          ],
+          message: messageText.trim() || `رسالة خاصة بخصوص اللاعب ${selectedPlayerForMessage.name}`,
+          messageType: "alert",
+          preventDuplicates: false,
+          sendMode: privateWaMode,
+          templateName: privateWaMode === "template" ? privateWaTemplate.trim() : undefined,
+          templateLanguage: "ar",
+          templateParams:
+            privateWaMode === "template"
+              ? privateWaTemplate.trim() === "agoa_notice"
+                ? [parentName, messageText.trim() || "رسالة خاصة من إدارة الأكاديمية"]
+                : [parentName]
+              : undefined,
+        });
+        waInfo =
+          res?.sentCount > 0
+            ? "\n✅ وتم إرسال رسالة WhatsApp بنجاح لولي الأمر."
+            : "\n⚠️ تعذر الإرسال الفوري عبر WhatsApp (يمكنك مراجعة سجل WhatsApp لإعادة الإرسال).";
+      }
+
       setIsMessageModalOpen(false);
       setMessageText("");
-    } catch (e) {
-      alert("فشل إرسال الرسالة.");
+      alert(`تم حفظ الملاحظة لولي أمر ${selectedPlayerForMessage.name}.${waInfo}`);
+    } catch (e: any) {
+      alert(e?.message || "فشل إرسال الرسالة.");
     } finally {
       setIsSending(false);
     }
   };
 
-  const handleBulkWhatsApp = () => {
-    if (!bulkMessage.trim()) return;
-    const phones = Array.from(new Set(players.map(p => p.phone).filter(p => !!p)));
-    if (phones.length > 0) {
-      // Open the first one and provide feedback
-      api.sendWhatsAppNotification(phones[0] as string, bulkMessage);
+  const handleBulkWhatsApp = async () => {
+    if (bulkWaMode === "text" && !bulkMessage.trim()) return;
+    if (bulkWaMode === "template" && !bulkWaTemplate.trim()) return;
+    if (bulkTargetRecipients.length === 0) {
+      alert("لا توجد أرقام هواتف صالحة للاعبين المحددين.");
+      return;
     }
-    setIsBulkWhatsAppOpen(false);
-    setBulkMessage("");
+
+    setIsBulkSending(true);
+    try {
+      const parsedParams = bulkWaParamsText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const res = await api.sendWhatsAppBatch({
+        recipients: bulkTargetRecipients.map((r) => ({
+          parent_id: r.parent_id,
+          player_id: r.player_id,
+          name: r.name,
+          phone: r.phone,
+          category: r.category,
+        })),
+        message: bulkMessage.trim() || `إشعار من الأكاديمية عبر القالب ${bulkWaTemplate}`,
+        messageType: "alert",
+        preventDuplicates: true,
+        sendMode: bulkWaMode,
+        templateName: bulkWaMode === "template" ? bulkWaTemplate.trim() : undefined,
+        templateLanguage: "ar",
+        templateParams: bulkWaMode === "template" ? parsedParams : undefined,
+      });
+
+      setIsBulkWhatsAppOpen(false);
+      setBulkMessage("");
+      alert(
+        `تمت معالجة الإرسال الآلي عبر WhatsApp:\n• تم الإرسال: ${res?.sentCount || 0}\n• فشل: ${
+          res?.failedCount || 0
+        }\n• تم تخطي المكرر: ${res?.skippedDuplicateCount || 0}`
+      );
+    } catch (e: any) {
+      alert(e?.message || "تعذر الإرسال عبر WhatsApp.");
+    } finally {
+      setIsBulkSending(false);
+    }
   };
 
   const closeModal = () => {
@@ -650,6 +734,32 @@ export function Players() {
       return matchesSearch && matchesCategory && matchesSquad;
     });
   }, [players, searchQuery, selectedCategoryFilter, selectedSquadId, teams]);
+
+  const bulkTargetPlayers = useMemo(() => {
+    if (selectedPlayerIds.size > 0) {
+      return players.filter((p) => selectedPlayerIds.has(p.player_id) && Boolean(p.phone));
+    }
+    return filteredPlayers.filter((p) => Boolean(p.phone));
+  }, [players, filteredPlayers, selectedPlayerIds]);
+
+  const bulkTargetRecipients = useMemo(() => {
+    const map = new Map<string, { player_id: number; parent_id: number | null; name: string; playerName: string; phone: string; category: string | null }>();
+    bulkTargetPlayers.forEach((p: any) => {
+      const clean = String(p.phone || "").replace(/\D/g, "");
+      if (!clean || clean.length < 8) return;
+      if (!map.has(clean)) {
+        map.set(clean, {
+          player_id: Number(p.player_id),
+          parent_id: p.parent_id ? Number(p.parent_id) : null,
+          name: p.father_name || `ولي أمر ${p.name}`,
+          playerName: p.name,
+          phone: String(p.phone),
+          category: p.category || null,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [bulkTargetPlayers]);
 
   // Active filter spotlight information
   const activeFilterInfo = useMemo(() => {
@@ -2208,6 +2318,16 @@ export function Players() {
               </button>
             )}
 
+            {/* Send WhatsApp to Selected Players */}
+            <Button
+              type="button"
+              onClick={() => setIsBulkWhatsAppOpen(true)}
+              className="bg-sky-600 hover:bg-sky-500 text-white font-black text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 shadow-lg shadow-sky-950/50 transition-all active:scale-95 flex-1 sm:flex-initial justify-center"
+            >
+              <MessageCircle className="h-4 w-4" />
+              إرسال WhatsApp ({selectedPlayerIds.size})
+            </Button>
+
             {/* Main Execute Button */}
             <Button
               onClick={openBulkReassign}
@@ -2567,53 +2687,205 @@ export function Players() {
         players={players}
       />
       {/* Private Message Modal */}
-      <Modal isOpen={isMessageModalOpen} onClose={() => setIsMessageModalOpen(false)} title={`إرسال ملاحظة خاصة: ${selectedPlayerForMessage?.name}`} size="md">
-        <div className="space-y-4 pt-4">
+      <Modal isOpen={isMessageModalOpen} onClose={() => setIsMessageModalOpen(false)} title={`إرسال رسالة خاصة لولي أمر: ${selectedPlayerForMessage?.name}`} size="md">
+        <div className="space-y-4 pt-4" dir="rtl">
+          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-xs space-y-1">
+            <div className="flex justify-between">
+              <span className="text-zinc-400">اللاعب:</span>
+              <span className="font-bold text-amber-300">{selectedPlayerForMessage?.name}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-zinc-400">ولي الأمر:</span>
+              <span className="font-bold text-zinc-100">{selectedPlayerForMessage?.father_name || "غير مسجل"}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-zinc-400">رقم الهاتف:</span>
+              <span className="font-mono text-emerald-400" dir="ltr">{selectedPlayerForMessage?.phone || "لا يوجد رقم"}</span>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs font-bold text-emerald-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={sendPrivateViaWhatsApp}
+              onChange={(e) => setSendPrivateViaWhatsApp(e.target.checked)}
+              disabled={!selectedPlayerForMessage?.phone}
+              className="accent-emerald-500 rounded"
+            />
+            <span>إرسال مباشر عبر WhatsApp (Kapso) لولي الأمر</span>
+          </label>
+
+          {sendPrivateViaWhatsApp && selectedPlayerForMessage?.phone && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPrivateWaMode("template")}
+                className={cn(
+                  "py-2 px-3 rounded-xl text-xs font-black border transition",
+                  privateWaMode === "template"
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/50"
+                    : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                )}
+              >
+                قالب معتمد ({privateWaTemplate})
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrivateWaMode("text")}
+                className={cn(
+                  "py-2 px-3 rounded-xl text-xs font-black border transition",
+                  privateWaMode === "text"
+                    ? "bg-sky-500/20 text-sky-300 border-sky-500/50"
+                    : "bg-zinc-950 text-zinc-400 border-zinc-800"
+                )}
+              >
+                نص حر (نافذة 24 ساعة)
+              </button>
+            </div>
+          )}
+
+          {sendPrivateViaWhatsApp && privateWaMode === "template" && (
+            <input
+              type="text"
+              value={privateWaTemplate}
+              onChange={(e) => setPrivateWaTemplate(e.target.value)}
+              placeholder="اسم القالب (مثل agoa_notice_v2)"
+              dir="ltr"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-emerald-300 font-mono"
+            />
+          )}
+
           <div className="space-y-2">
             <label className="text-sm font-medium text-zinc-300">نص الملاحظة أو الرسالة</label>
             <textarea
               value={messageText}
               onChange={(e) => setMessageText(e.target.value)}
-              placeholder="اكتب رسالتك هنا... سيتمكن الولي من رؤيتها في فضاء الأولياء."
+              placeholder="اكتب رسالتك هنا... سيتمكن الولي من رؤيتها في فضاء الأولياء وعبر WhatsApp."
               className="w-full h-32 rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-sm text-zinc-50 focus:border-blue-500 focus:outline-none"
             />
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setIsMessageModalOpen(false)} className="border-zinc-800 text-zinc-300">إلغاء</Button>
-            <Button onClick={handleSendMessage} disabled={isSending || !messageText.trim()} className="bg-blue-600 hover:bg-blue-700 text-white">
-              {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Send className="mr-2 h-4 w-4" /> إرسال الآن</>}
+            <Button
+              onClick={handleSendMessage}
+              disabled={isSending || (!messageText.trim() && !(sendPrivateViaWhatsApp && privateWaMode === "template"))}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            >
+              {isSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <><Send className="ml-2 h-4 w-4" /> إرسال الآن</>}
             </Button>
           </div>
         </div>
       </Modal>
 
-      {/* Bulk WhatsApp Modal */}
-      <Modal isOpen={isBulkWhatsAppOpen} onClose={() => setIsBulkWhatsAppOpen(false)} title="رسالة جماعية لجميع الأولياء (WhatsApp)" size="md">
-        <div className="space-y-4 pt-4">
-          <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-lg p-4 flex items-start gap-3">
-            <Info className="h-5 w-5 text-emerald-500 mt-0.5" />
-            <p className="text-xs text-emerald-200/80 leading-relaxed">
-              سيقوم النظام بفتح تطبيق واتساب بالرسالة المكتوبة. يمكنك إرسالها للأولياء المسجلة أرقام هواتفهم.
-            </p>
+      {/* Bulk WhatsApp Modal (Selected Players or Filtered Players) */}
+      <Modal
+        isOpen={isBulkWhatsAppOpen}
+        onClose={() => setIsBulkWhatsAppOpen(false)}
+        title={
+          selectedPlayerIds.size > 0
+            ? `إرسال آلي عبر WhatsApp للاعبين المحددين (${selectedPlayerIds.size})`
+            : "إرسال آلي عبر WhatsApp للأولياء"
+        }
+        size="md"
+      >
+        <div className="space-y-4 pt-4" dir="rtl">
+          <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-3 text-xs text-emerald-200 space-y-1.5">
+            <div className="flex items-center justify-between font-bold">
+              <span>المستلمون المستهدفون (بدون تكرار):</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-black">
+                {bulkTargetRecipients.length} ولي أمر
+              </span>
+            </div>
+            {bulkTargetRecipients.length > 0 && (
+              <div className="max-h-24 overflow-y-auto space-y-1 border-t border-emerald-500/20 pt-1.5 text-[11px]">
+                {bulkTargetRecipients.slice(0, 10).map((r) => (
+                  <div key={r.phone} className="flex justify-between gap-2">
+                    <span className="truncate">
+                      <strong className="text-white">{r.name}</strong>{" "}
+                      <span className="text-amber-300">(اللاعب: {r.playerName})</span>
+                    </span>
+                    <span className="font-mono text-emerald-300 shrink-0" dir="ltr">{r.phone}</span>
+                  </div>
+                ))}
+                {bulkTargetRecipients.length > 10 && (
+                  <p className="text-center text-zinc-400">... و {bulkTargetRecipients.length - 10} آخرين</p>
+                )}
+              </div>
+            )}
           </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkWaMode("template")}
+              className={cn(
+                "py-2 px-3 rounded-xl text-xs font-black border transition",
+                bulkWaMode === "template"
+                  ? "bg-emerald-500 text-black border-emerald-400"
+                  : "bg-zinc-950 text-zinc-400 border-zinc-800"
+              )}
+            >
+              قالب معتمد (إرسال مباشر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkWaMode("text")}
+              className={cn(
+                "py-2 px-3 rounded-xl text-xs font-black border transition",
+                bulkWaMode === "text"
+                  ? "bg-sky-500 text-black border-sky-400"
+                  : "bg-zinc-950 text-zinc-400 border-zinc-800"
+              )}
+            >
+              نص حر (نافذة 24 ساعة)
+            </button>
+          </div>
+
+          {bulkWaMode === "template" && (
+            <div className="space-y-2 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+              <label className="block text-[11px] font-bold text-zinc-400">اسم القالب المعتمد في Kapso:</label>
+              <input
+                type="text"
+                value={bulkWaTemplate}
+                onChange={(e) => setBulkWaTemplate(e.target.value)}
+                placeholder="agoa_notice_v2"
+                dir="ltr"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs text-emerald-300 font-mono"
+              />
+              <label className="block text-[11px] font-bold text-zinc-400">متغيرات القالب (سطر لكل متغير):</label>
+              <textarea
+                rows={2}
+                value={bulkWaParamsText}
+                onChange={(e) => setBulkWaParamsText(e.target.value)}
+                placeholder="{name}"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs text-zinc-200 resize-none"
+              />
+            </div>
+          )}
+
           <div className="space-y-2">
-            <label className="text-sm font-medium text-zinc-300">محتوى الرسالة الجماعية</label>
+            <label className="text-sm font-medium text-zinc-300">محتوى الرسالة</label>
             <textarea
               value={bulkMessage}
               onChange={(e) => setBulkMessage(e.target.value)}
-              placeholder="اكتب التنبيه أو الإعلان هنا..."
-              className="w-full h-40 rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-sm text-zinc-50 focus:border-emerald-500 focus:outline-none"
+              placeholder="اكتب التنبيه أو الإعلان هنا (يمكنك استخدام {name} لاسم الولي)..."
+              className="w-full h-32 rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-sm text-zinc-50 focus:border-emerald-500 focus:outline-none"
             />
           </div>
-          <div className="flex flex-col gap-2">
-            <p className="text-[10px] text-zinc-500 text-center">عدد الأرقام المستهدفة: {Array.from(new Set(players.map(p => p.phone).filter(p => !!p))).length}</p>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setIsBulkWhatsAppOpen(false)} className="border-zinc-800 text-zinc-300">إلغاء</Button>
-              <Button onClick={handleBulkWhatsApp} disabled={!bulkMessage.trim()} className="bg-emerald-600 hover:bg-emerald-700 text-white">
-                <MessageCircle className="mr-2 h-4 w-4" />
-                فتح في واتساب
-              </Button>
-            </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setIsBulkWhatsAppOpen(false)} className="border-zinc-800 text-zinc-300">إلغاء</Button>
+            <Button
+              onClick={handleBulkWhatsApp}
+              disabled={isBulkSending || bulkTargetRecipients.length === 0 || (bulkWaMode === "text" ? !bulkMessage.trim() : !bulkWaTemplate.trim())}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            >
+              {isBulkSending ? (
+                <><Loader2 className="h-4 w-4 animate-spin ml-2" /> جاري الإرسال...</>
+              ) : (
+                <><Send className="ml-2 h-4 w-4" /> تأكيد الإرسال الآلي ({bulkTargetRecipients.length})</>
+              )}
+            </Button>
           </div>
         </div>
       </Modal>
