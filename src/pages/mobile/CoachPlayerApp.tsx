@@ -13,7 +13,7 @@ import {
   Menu, ArrowLeft, Flashlight, Send, Sparkles, ShoppingBag
 } from "lucide-react";
 import { FUTPlayerCard } from "@/components/FUTPlayerCard";
-import { findPlayerByCode } from "@/lib/barcode";
+import { findPlayerByCode, getPlayerBarcodeValue } from "@/lib/barcode";
 
 // ─── Google Font ───────────────────────────────────────────────────────────────
 const FONT_LINK = `@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap');`;
@@ -78,12 +78,37 @@ const GlobalStyles = () => (
   <style>{`
     ${FONT_LINK}
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-    body { background: ${C.bg}; font-family: 'Tajawal', sans-serif; }
+    html, body {
+      background: ${C.bg};
+      font-family: 'Tajawal', sans-serif;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior-y: contain;
+    }
     ::-webkit-scrollbar { width: 4px; height: 4px; }
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 2px; }
     input, select, textarea { font-family: 'Tajawal', sans-serif !important; }
+    @media (max-width: 768px) {
+      input, select, textarea { font-size: 16px !important; }
+    }
     input::placeholder { color: ${C.muted}; }
+    .coach-app-shell {
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
+      position: relative;
+    }
+    .coach-bar-inner {
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+    }
+    @media (max-width: 360px) {
+      .coach-compact-grid { gap: 6px !important; }
+    }
     @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes fadeIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
     @keyframes slideUp { from { opacity:0; transform:translateY(20px); } to { opacity:1; transform:translateY(0); } }
@@ -207,29 +232,31 @@ function LoginScreen({ onLogin }: { onLogin: (user: any) => void }) {
     <div style={{
       minHeight: "100dvh", background: `radial-gradient(ellipse at 30% 20%, rgba(16,185,129,0.12) 0%, transparent 60%), radial-gradient(ellipse at 70% 80%, rgba(99,102,241,0.1) 0%, transparent 60%), ${C.bg}`,
       display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-      padding: 24, direction: "rtl", position: "relative", overflow: "hidden"
+      padding: "max(24px, env(safe-area-inset-top)) 18px max(24px, env(safe-area-inset-bottom))",
+      direction: "rtl", position: "relative", overflow: "hidden"
     }}>
       {/* Glow orbs */}
       <div style={{ position: "absolute", top: -100, right: -60, width: 280, height: 280, borderRadius: "50%", background: "radial-gradient(circle,rgba(16,185,129,0.08) 0%,transparent 70%)", pointerEvents: "none" }} />
       <div style={{ position: "absolute", bottom: -80, left: -80, width: 240, height: 240, borderRadius: "50%", background: "radial-gradient(circle,rgba(99,102,241,0.08) 0%,transparent 70%)", pointerEvents: "none" }} />
 
       {/* Logo */}
-      <div style={{ textAlign: "center", marginBottom: 36 }} className="fade-in">
+      <div style={{ textAlign: "center", marginBottom: 28 }} className="fade-in">
         <div style={{
-          width: 90, height: 90, borderRadius: 28, margin: "0 auto 18px",
-          background: "linear-gradient(135deg,#059669,#10b981,#34d399)",
+          width: 92, height: 92, borderRadius: 26, margin: "0 auto 16px",
+          background: "#09090b",
+          border: "1.5px solid rgba(251,191,36,0.35)",
           display: "flex", alignItems: "center", justifyContent: "center",
-          boxShadow: "0 0 0 1px rgba(16,185,129,0.25), 0 20px 60px rgba(16,185,129,0.35)",
-          fontSize: 40, position: "relative"
+          boxShadow: "0 0 0 1px rgba(16,185,129,0.2), 0 20px 60px rgba(0,0,0,0.65)",
+          padding: 10, position: "relative"
         }}>
-          ⚽
-          <div style={{ position: "absolute", bottom: -6, right: -6, width: 26, height: 26, borderRadius: 9, background: "#6366f1", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(99,102,241,0.4)" }}>
-            <User size={13} color="#fff" />
+          <img src="/academy-badge.png" alt="AGOA" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          <div style={{ position: "absolute", bottom: -6, right: -6, width: 26, height: 26, borderRadius: 9, background: "#10b981", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(16,185,129,0.4)" }}>
+            <User size={13} color="#000" />
           </div>
         </div>
-        <h1 style={{ color: "#fff", fontSize: 26, fontWeight: 900, letterSpacing: "-0.5px" }}>بوابة المدرب</h1>
-        <p style={{ color: C.muted, fontSize: 12, marginTop: 5 }}>أكاديمية أجيال وادي العثمانية</p>
-        <div style={{ width: 40, height: 3, borderRadius: 2, background: "linear-gradient(to left,#059669,#6366f1)", margin: "10px auto 0" }} />
+        <h1 style={{ color: "#fff", fontSize: 24, fontWeight: 900, letterSpacing: "-0.5px" }}>AGOA Coach</h1>
+        <p style={{ color: C.muted, fontSize: 12, marginTop: 4 }}>بوابة المدرب — أكاديمية أجيال وادي العثمانية</p>
+        <div style={{ width: 40, height: 3, borderRadius: 2, background: "linear-gradient(to left,#059669,#f59e0b)", margin: "10px auto 0" }} />
       </div>
 
       {/* Card */}
@@ -696,7 +723,13 @@ function PlayersScreen({ players, kits = [], coachTeams = [], selectedTeam, onSe
   const positions = ["الكل", ...Array.from(new Set(players.map((p: any) => p.position || "لاعب")))];
   const filtered = players.filter((p: any) => {
     const mTeam = !selectedTeam || !p.team_id || Number(p.team_id) === Number(selectedTeam.team_id);
-    const mQ = !query || p.name?.toLowerCase().includes(query.toLowerCase()) || p.jersey_number?.toString().includes(query);
+    const q = query.trim().toLowerCase();
+    const mQ =
+      !q ||
+      p.name?.toLowerCase().includes(q) ||
+      p.jersey_number?.toString().includes(q) ||
+      (p.qr_code || "").toLowerCase().includes(q) ||
+      getPlayerBarcodeValue(p).includes(query.trim());
     
     // Bag number filter
     const playerBag = getPlayerBagNumber(p.player_id, p.notes);
@@ -1358,6 +1391,41 @@ function QRScannerView({
     streamRef.current = null;
   };
 
+  const barcodeDetectorRef = useRef<any>(null);
+  useEffect(() => {
+    if (typeof window !== "undefined" && "BarcodeDetector" in window) {
+      try {
+        barcodeDetectorRef.current = new (window as any).BarcodeDetector({
+          formats: ["qr_code", "code_128", "code_39", "ean_13"],
+        });
+      } catch {
+        barcodeDetectorRef.current = null;
+      }
+    }
+  }, []);
+
+  const handleDetectedRawCode = (rawValue: string) => {
+    const now = Date.now();
+    if (now - lastScanTime.current <= 1800) return;
+    lastScanTime.current = now;
+    const entry = resolvePlayer(rawValue);
+    const isKnown = entry !== null;
+    playBeepSound(isKnown);
+    if (navigator.vibrate) navigator.vibrate(isKnown ? 100 : [50, 50, 50]);
+    const finalEntry: ScanEntry = entry || {
+      playerId: -1,
+      name: rawValue.substring(0, 20),
+      time: getAsciiTime(),
+      timestamp: now
+    };
+    addToLocalLog(finalEntry);
+    if (entry) {
+      setFlashEntry(entry);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = setTimeout(() => setFlashEntry(null), 2500);
+    }
+  };
+
   const scanLoop = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -1375,26 +1443,16 @@ function QRScannerView({
             inversionAttempts: "dontInvert"
           });
           if (code?.data) {
-            const now = Date.now();
-            if (now - lastScanTime.current > 1800) {
-              lastScanTime.current = now;
-              const entry = resolvePlayer(code.data);
-              const isKnown = entry !== null;
-              playBeepSound(isKnown);
-              if (navigator.vibrate) navigator.vibrate(isKnown ? 100 : [50, 50, 50]);
-              const finalEntry: ScanEntry = entry || {
-                playerId: -1,
-                name: code.data.substring(0, 20),
-                time: getAsciiTime(),
-                timestamp: now
-              };
-              addToLocalLog(finalEntry);
-              if (entry) {
-                setFlashEntry(entry);
-                if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-                flashTimerRef.current = setTimeout(() => setFlashEntry(null), 2500);
-              }
-            }
+            handleDetectedRawCode(code.data);
+          } else if (barcodeDetectorRef.current) {
+            barcodeDetectorRef.current
+              .detect(canvas)
+              .then((barcodes: any[]) => {
+                if (barcodes && barcodes.length > 0 && barcodes[0]?.rawValue) {
+                  handleDetectedRawCode(barcodes[0].rawValue);
+                }
+              })
+              .catch(() => {});
           }
         } catch { }
       }
@@ -4281,18 +4339,20 @@ function BottomNav({ active, onChange, onMenu }: { active: View; onChange: (v: V
   };
 
   return (
-    <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: "rgba(6,8,16,0.98)", borderTop: `1px solid ${C.border}`, display: "flex", paddingBottom: "env(safe-area-inset-bottom)", backdropFilter: "blur(30px)", zIndex: 100 }}>
-      {items.map(item => {
-        const act = isActive(item.view);
-        return (
-          <button key={item.view} onClick={() => onChange(item.view)} className="btn-press"
-            style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "10px 0 13px", background: "none", border: "none", cursor: "pointer", color: act ? C.green : C.dim, position: "relative" }}>
-            {act && <div style={{ position: "absolute", top: 0, width: 28, height: 3, background: `linear-gradient(to left,#059669,#10b981)`, borderRadius: "0 0 4px 4px" }} />}
-            <div style={{ color: act ? C.green : C.dim, marginBottom: 3, transform: act ? "scale(1.1)" : "scale(1)", transition: "all 0.2s" }}>{item.icon}</div>
-            <span style={{ fontSize: 10, fontWeight: 800 }}>{item.label}</span>
-          </button>
-        );
-      })}
+    <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, background: "rgba(6,8,16,0.97)", borderTop: `1px solid ${C.border}`, paddingBottom: "max(6px, env(safe-area-inset-bottom))", backdropFilter: "blur(30px)", zIndex: 100 }}>
+      <div className="coach-bar-inner">
+        {items.map(item => {
+          const act = isActive(item.view);
+          return (
+            <button key={item.view} onClick={() => onChange(item.view)} className="btn-press"
+              style={{ flex: 1, minHeight: 52, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "8px 2px 6px", background: "none", border: "none", cursor: "pointer", color: act ? C.green : C.dim, position: "relative" }}>
+              {act && <div style={{ position: "absolute", top: 0, width: 28, height: 3, background: `linear-gradient(to left,#059669,#10b981)`, borderRadius: "0 0 4px 4px" }} />}
+              <div style={{ color: act ? C.green : C.dim, marginBottom: 3, transform: act ? "scale(1.1)" : "scale(1)", transition: "all 0.2s" }}>{item.icon}</div>
+              <span style={{ fontSize: 10, fontWeight: 800, whiteSpace: "nowrap" }}>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -4327,9 +4387,9 @@ function SideMenu({ onNavigate, onClose, active }: { onNavigate: (v: View) => vo
   return (
     <>
       <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", backdropFilter: "blur(4px)", zIndex: 200 }} />
-      <div style={{ position: "fixed", right: 0, top: 0, bottom: 0, width: "78%", maxWidth: 320, background: "linear-gradient(160deg,#0d1117,#060810)", borderLeft: `1px solid ${C.border}`, zIndex: 201, overflowY: "auto", direction: "rtl", paddingBottom: 40 }} className="fade-in">
+      <div style={{ position: "fixed", right: 0, top: 0, bottom: 0, width: "84vw", maxWidth: 320, background: "linear-gradient(160deg,#0d1117,#060810)", borderLeft: `1px solid ${C.border}`, zIndex: 201, overflowY: "auto", direction: "rtl", paddingBottom: "max(32px, env(safe-area-inset-bottom))" }} className="fade-in">
         {/* Header */}
-        <div style={{ padding: "60px 20px 20px", borderBottom: `1px solid ${C.border}` }}>
+        <div style={{ padding: "calc(20px + env(safe-area-inset-top)) 20px 18px", borderBottom: `1px solid ${C.border}` }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <p style={{ color: C.green, fontSize: 11, fontWeight: 700 }}>⚽ أكاديمية أجيال وادي العثمانية</p>
@@ -4386,19 +4446,25 @@ function TopBar({ user, coachData, selectedTeam, isLoading, onMenu, onLogout }: 
   };
 
   return (
-    <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 50, background: "rgba(6,8,16,0.97)", backdropFilter: "blur(24px)", borderBottom: `1px solid ${C.border}`, height: 57, display: "flex", alignItems: "center", padding: "0 14px", direction: "rtl" }}>
-      {/* Logo */}
-      <div style={{ width: 36, height: 36, borderRadius: 11, background: "linear-gradient(135deg,#059669,#10b981)", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(16,185,129,0.3)", flexShrink: 0, fontSize: 18 }}>⚽</div>
-      <div style={{ flex: 1, marginRight: 10 }}>
-        <p style={{ color: "#fff", fontSize: 13, fontWeight: 900 }}>{coachData?.name || user?.username || "بوابة المدرب"}</p>
-        <p style={{ color: C.green, fontSize: 10, fontWeight: 800 }}>
-          {coachData?.category || user?.category || "فئة عامة"} {selectedTeam?.name ? `• ${selectedTeam.name}` : ""}
-        </p>
+    <div style={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 50, background: "rgba(6,8,16,0.97)", backdropFilter: "blur(24px)", borderBottom: `1px solid ${C.border}`, paddingTop: "env(safe-area-inset-top)", paddingLeft: 14, paddingRight: 14, direction: "rtl" }}>
+      <div className="coach-bar-inner" style={{ height: 58 }}>
+        {/* Logo */}
+        <div style={{ width: 36, height: 36, borderRadius: 11, background: "#09090b", border: "1px solid rgba(251,191,36,0.35)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, padding: 4 }}>
+          <img src="/academy-badge.png" alt="AGOA" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+        </div>
+        <div style={{ flex: 1, marginRight: 10, minWidth: 0 }}>
+          <p style={{ color: "#fff", fontSize: 13, fontWeight: 900, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {coachData?.name || user?.username || "بوابة المدرب"}
+          </p>
+          <p style={{ color: C.green, fontSize: 10, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {coachData?.category || user?.category || "فئة عامة"} {selectedTeam?.name ? `• ${selectedTeam.name}` : ""}
+          </p>
+        </div>
+        {isLoading && <Loader2 size={16} color={C.green} className="spin" style={{ marginLeft: 8, flexShrink: 0 }} />}
+        <button onClick={onMenu} className="btn-press" style={{ background: "rgba(255,255,255,0.06)", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 11px", color: C.muted, cursor: "pointer", display: "flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+          <Menu size={17} />
+        </button>
       </div>
-      {isLoading && <Loader2 size={16} color={C.green} className="spin" style={{ marginLeft: 8 }} />}
-      <button onClick={onMenu} className="btn-press" style={{ background: "rgba(255,255,255,0.06)", border: `1px solid ${C.border}`, borderRadius: 10, padding: "7px 10px", color: C.muted, cursor: "pointer", display: "flex", alignItems: "center", gap: 5 }}>
-        <Menu size={16} />
-      </button>
     </div>
   );
 }
@@ -4573,7 +4639,7 @@ export function CoachPlayerApp() {
         )}
 
         {/* Screen content */}
-        <div style={{ paddingTop: 57 }}>
+        <div className="coach-app-shell" style={{ paddingTop: "calc(58px + env(safe-area-inset-top))", paddingBottom: "calc(82px + env(safe-area-inset-bottom))" }}>
           {view === "dashboard" && !isLoading && (
             <DashboardScreen
               user={user}
