@@ -321,6 +321,41 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // 3b. Delete message logs (sent, delivered, or failed)
+    if (action === "delete_logs") {
+      const logIds: number[] = Array.isArray(body?.logIds) ? body.logIds : [];
+      const deleteAll = Boolean(body?.deleteAll);
+      const statusFilter = body?.statusFilter;
+
+      if (deleteAll) {
+        let q = supabase.from("whatsapp_message_logs").delete().neq("id", 0);
+        if (statusFilter && statusFilter !== "all") {
+          q = q.eq("status", statusFilter);
+        }
+        const { error: delErr } = await q;
+        if (delErr) throw delErr;
+        return new Response(JSON.stringify({ ok: true, deletedAll: true }), {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      if (logIds.length === 0) {
+        return new Response(
+          JSON.stringify({ ok: false, error: "لم يتم تحديد أي رسائل للحذف." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const { error: delErr } = await supabase
+        .from("whatsapp_message_logs")
+        .delete()
+        .in("id", logIds);
+      if (delErr) throw delErr;
+      return new Response(JSON.stringify({ ok: true, deletedCount: logIds.length }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // 4. Send batch individually to each recipient with duplicate prevention
     const recipients: RecipientPayload[] = Array.isArray(body?.recipients) ? body.recipients : [];
     const messageTemplate = String(body?.message || "").trim();
@@ -370,17 +405,18 @@ Deno.serve(async (req: Request) => {
     let failedCount = 0;
     let skippedDuplicateCount = 0;
 
-    for (const r of uniqueRecipients) {
+    const processRecipient = async (r: RecipientPayload & { normalizedPhone: string }) => {
       const recipientName = r.name || "ولي الأمر";
+      const personalizedText = messageTemplate.replace(/\{name\}/g, recipientName);
       const personalizedMessage =
         sendMode === "template"
           ? `[قالب: ${templateName} (${templateLanguage})]${
-              messageTemplate ? " - " + messageTemplate.replace(/\{name\}/g, recipientName) : ""
+              personalizedText ? " - " + personalizedText : ""
             }`
-          : messageTemplate.replace(/\{name\}/g, recipientName);
+          : personalizedText;
 
       const resolvedTemplateParams = templateParamsRaw.map((p) =>
-        p.replace(/\{name\}/g, recipientName)
+        p.replace(/\{name\}/g, recipientName).replace(/\{message\}/g, personalizedText)
       );
 
       const dedupKey = await buildDedupKey(r.normalizedPhone, messageType, personalizedMessage);
@@ -396,7 +432,7 @@ Deno.serve(async (req: Request) => {
 
         if (existingDup) {
           skippedDuplicateCount++;
-          continue;
+          return;
         }
       }
 
@@ -423,7 +459,7 @@ Deno.serve(async (req: Request) => {
             dedup_key: dedupKey,
             parent_id: r.parent_id ?? null,
             player_id: r.player_id ?? null,
-            recipient_name: r.name || "ولي أمر",
+            recipient_name: recipientName,
             phone: r.normalizedPhone,
             category: r.category ?? null,
             team_name: r.team_name ?? null,
@@ -443,7 +479,7 @@ Deno.serve(async (req: Request) => {
             dedup_key: dedupKey,
             parent_id: r.parent_id ?? null,
             player_id: r.player_id ?? null,
-            recipient_name: r.name || "ولي أمر",
+            recipient_name: recipientName,
             phone: r.normalizedPhone,
             category: r.category ?? null,
             team_name: r.team_name ?? null,
@@ -455,6 +491,11 @@ Deno.serve(async (req: Request) => {
           },
         ]);
       }
+    };
+
+    const CHUNK_SIZE = 5;
+    for (let i = 0; i < uniqueRecipients.length; i += CHUNK_SIZE) {
+      await Promise.all(uniqueRecipients.slice(i, i + CHUNK_SIZE).map(processRecipient));
     }
 
     return new Response(

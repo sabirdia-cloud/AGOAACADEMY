@@ -283,6 +283,37 @@ export default async function handler(req: any, res: any) {
       });
     }
 
+    // 3b. Delete message logs (sent, delivered, or failed)
+    if (action === "delete_logs") {
+      if (!supabase) {
+        return res.status(500).json({ ok: false, error: "Supabase غير مهيأ لحذف السجلات." });
+      }
+      const logIds: number[] = Array.isArray(body?.logIds) ? body.logIds : [];
+      const deleteAll = Boolean(body?.deleteAll);
+      const statusFilter = body?.statusFilter;
+
+      if (deleteAll) {
+        let q = supabase.from("whatsapp_message_logs").delete().neq("id", 0);
+        if (statusFilter && statusFilter !== "all") {
+          q = q.eq("status", statusFilter);
+        }
+        const { error: delErr } = await q;
+        if (delErr) throw delErr;
+        return res.status(200).json({ ok: true, deletedAll: true });
+      }
+
+      if (logIds.length === 0) {
+        return res.status(400).json({ ok: false, error: "لم يتم تحديد أي رسائل للحذف." });
+      }
+
+      const { error: delErr } = await supabase
+        .from("whatsapp_message_logs")
+        .delete()
+        .in("id", logIds);
+      if (delErr) throw delErr;
+      return res.status(200).json({ ok: true, deletedCount: logIds.length });
+    }
+
     // 4. Send batch or single test message
     const recipients: RecipientPayload[] = Array.isArray(body?.recipients) ? body.recipients : [];
     const messageTemplate = String(body?.message || "").trim();
@@ -320,16 +351,19 @@ export default async function handler(req: any, res: any) {
     let failedCount = 0;
     let skippedDuplicateCount = 0;
 
-    for (const r of uniqueRecipients) {
+    const processRecipient = async (r: RecipientPayload & { normalizedPhone: string }) => {
       const recipientName = r.name || "ولي الأمر";
+      const personalizedText = messageTemplate.replace(/\{name\}/g, recipientName);
       const personalizedMessage =
         sendMode === "template"
           ? `[قالب: ${templateName} (${templateLanguage})]${
-              messageTemplate ? " - " + messageTemplate.replace(/\{name\}/g, recipientName) : ""
+              personalizedText ? " - " + personalizedText : ""
             }`
-          : messageTemplate.replace(/\{name\}/g, recipientName);
+          : personalizedText;
 
-      const resolvedParams = templateParamsRaw.map((p) => p.replace(/\{name\}/g, recipientName));
+      const resolvedParams = templateParamsRaw.map((p) =>
+        p.replace(/\{name\}/g, recipientName).replace(/\{message\}/g, personalizedText)
+      );
       const dedupKey = buildDedupKey(r.normalizedPhone, messageType, personalizedMessage);
 
       if (preventDuplicates && supabase) {
@@ -343,7 +377,7 @@ export default async function handler(req: any, res: any) {
 
         if (existingDup) {
           skippedDuplicateCount++;
-          continue;
+          return;
         }
       }
 
@@ -402,6 +436,12 @@ export default async function handler(req: any, res: any) {
           ]);
         }
       }
+    };
+
+    // Process in parallel chunks of 5 to avoid serverless timeouts on large groups
+    const CHUNK_SIZE = 5;
+    for (let i = 0; i < uniqueRecipients.length; i += CHUNK_SIZE) {
+      await Promise.all(uniqueRecipients.slice(i, i + CHUNK_SIZE).map(processRecipient));
     }
 
     return res.status(200).json({

@@ -25,6 +25,7 @@ import {
   Phone,
   Filter,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 
 type AudienceMode = "all" | "category" | "team" | "half_paid" | "custom";
@@ -103,6 +104,7 @@ export function WhatsAppCenter() {
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [isDeletingLogs, setIsDeletingLogs] = useState(false);
 
   // Audience state
   const [audienceMode, setAudienceMode] = useState<AudienceMode>("all");
@@ -115,9 +117,9 @@ export function WhatsAppCenter() {
 
   // Message composer state
   const [sendMode, setSendMode] = useState<"text" | "template">("template");
-  const [templateName, setTemplateName] = useState("agoa_notice");
+  const [templateName, setTemplateName] = useState("agoa_notice_v2");
   const [templateLanguage, setTemplateLanguage] = useState("ar");
-  const [templateParamsText, setTemplateParamsText] = useState("");
+  const [templateParamsText, setTemplateParamsText] = useState("{name}");
   const [kapsoTemplates, setKapsoTemplates] = useState<any[]>([]);
   const [isLoadingTemplates, setIsLoadingTemplates] = useState(false);
   const [testPhone, setTestPhone] = useState("0668728928");
@@ -443,6 +445,23 @@ export function WhatsAppCenter() {
     }
   };
 
+  const applyTemplateDefaults = (tpl: any) => {
+    setTemplateName(tpl.name);
+    setTemplateLanguage(tpl.language || "ar");
+    // Auto-fill template parameters based on {{1}}, {{2}} placeholders in BODY
+    const bodyComp = (tpl.components || []).find((c: any) => c.type === "BODY");
+    const bodyText = String(bodyComp?.text || "");
+    const hasParam1 = bodyText.includes("{{1}}");
+    const hasParam2 = bodyText.includes("{{2}}");
+    if (hasParam1 && hasParam2) {
+      setTemplateParamsText("{name}\n{message}");
+    } else if (hasParam1) {
+      setTemplateParamsText("{name}");
+    } else {
+      setTemplateParamsText("");
+    }
+  };
+
   const handleFetchTemplates = async () => {
     setIsLoadingTemplates(true);
     setSendFeedback(null);
@@ -451,8 +470,7 @@ export function WhatsAppCenter() {
       setKapsoTemplates(list);
       const firstApproved = list.find((t: any) => t.status === "APPROVED");
       if (firstApproved) {
-        setTemplateName(firstApproved.name);
-        setTemplateLanguage(firstApproved.language || "ar");
+        applyTemplateDefaults(firstApproved);
       }
       setSendFeedback({
         type: "info",
@@ -465,6 +483,26 @@ export function WhatsAppCenter() {
       });
     } finally {
       setIsLoadingTemplates(false);
+    }
+  };
+
+  const handleDeleteLogs = async (options: { logIds?: number[]; deleteAll?: boolean; statusFilter?: string }) => {
+    setIsDeletingLogs(true);
+    setSendFeedback(null);
+    try {
+      await api.deleteWhatsAppLogs(options);
+      setSendFeedback({
+        type: "info",
+        text: options.deleteAll ? "تم حذف السجلات المحددة بنجاح." : "تم حذف الرسالة من السجل بنجاح.",
+      });
+      await loadData();
+    } catch (err: any) {
+      setSendFeedback({
+        type: "error",
+        text: err?.message || "تعذر حذف السجل.",
+      });
+    } finally {
+      setIsDeletingLogs(false);
     }
   };
 
@@ -877,9 +915,11 @@ export function WhatsAppCenter() {
                             className="accent-emerald-500 rounded"
                           />
                           <div className="truncate">
-                            <p className="font-bold truncate">{r.name}</p>
-                            <p className="text-[10px] text-zinc-500 truncate">
-                              {r.playerNames.join("، ") || "ولي أمر"}{" "}
+                            <p className="font-bold truncate text-zinc-100">
+                              ولي الأمر: {r.name}
+                            </p>
+                            <p className="text-[11px] text-amber-300/90 font-semibold truncate">
+                              اللاعب: {r.playerNames.length > 0 ? r.playerNames.join("، ") : "غير محدد"}{" "}
                               {r.categories.length > 0 ? `• ${r.categories.join("/")}` : ""}
                             </p>
                           </div>
@@ -903,18 +943,25 @@ export function WhatsAppCenter() {
                 </span>
               </div>
               {targetedRecipients.length > 0 && (
-                <div className="max-h-28 overflow-y-auto text-[11px] text-zinc-400 space-y-1 border-t border-zinc-800/80 pt-2">
-                  {targetedRecipients.slice(0, 15).map((r) => (
-                    <div key={r.key} className="flex items-center justify-between">
-                      <span className="truncate font-medium text-zinc-300">{r.name}</span>
-                      <span className="font-mono text-zinc-500" dir="ltr">
+                <div className="max-h-36 overflow-y-auto text-[11px] text-zinc-400 space-y-1.5 border-t border-zinc-800/80 pt-2">
+                  {targetedRecipients.slice(0, 20).map((r) => (
+                    <div key={r.key} className="flex items-center justify-between gap-2">
+                      <div className="truncate">
+                        <span className="font-bold text-zinc-200">{r.name}</span>
+                        {r.playerNames.length > 0 && (
+                          <span className="text-amber-300/90 mr-1.5">
+                            (اللاعب: {r.playerNames.join("، ")})
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono text-emerald-400/90 shrink-0" dir="ltr">
                         +{r.normalizedPhone}
                       </span>
                     </div>
                   ))}
-                  {targetedRecipients.length > 15 && (
+                  {targetedRecipients.length > 20 && (
                     <p className="text-center text-zinc-500 pt-1">
-                      ... و {targetedRecipients.length - 15} مستلمين آخرين
+                      ... و {targetedRecipients.length - 20} مستلمين آخرين
                     </p>
                   )}
                 </div>
@@ -1030,10 +1077,7 @@ export function WhatsAppCenter() {
                         <button
                           key={`${tpl.name}-${tpl.language}`}
                           type="button"
-                          onClick={() => {
-                            setTemplateName(tpl.name);
-                            setTemplateLanguage(tpl.language || "ar");
-                          }}
+                          onClick={() => applyTemplateDefaults(tpl)}
                           className={cn(
                             "px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 transition",
                             templateName === tpl.name && templateLanguage === tpl.language
@@ -1198,6 +1242,22 @@ export function WhatsAppCenter() {
                 إعادة إرسال جميع الفاشلة ({failedLogs.length})
               </Button>
             )}
+            {filteredLogs.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isDeletingLogs}
+                onClick={() => {
+                  if (confirm(`هل تريد حذف السجلات المعروضة (${filteredLogs.length} رسالة)؟`)) {
+                    handleDeleteLogs({ logIds: filteredLogs.map((l: any) => l.id) });
+                  }
+                }}
+                className="border-zinc-700 bg-zinc-950 hover:bg-rose-950/60 hover:border-rose-500/40 text-zinc-300 hover:text-rose-300 font-black text-xs px-4 py-2 rounded-xl flex items-center gap-1.5"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                حذف المعروضة ({filteredLogs.length})
+              </Button>
+            )}
           </div>
         </CardHeader>
 
@@ -1309,18 +1369,31 @@ export function WhatsAppCenter() {
                         {log.created_at ? new Date(log.created_at).toLocaleString("ar-DZ") : "—"}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        {log.status === "failed" && (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {log.status === "failed" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isRetrying}
+                              onClick={() => handleRetryFailed([log.id])}
+                              className="bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-[11px] font-bold px-2.5 py-1"
+                            >
+                              <RotateCcw className="h-3 w-3 ml-1" />
+                              إعادة إرسال
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
-                            disabled={isRetrying}
-                            onClick={() => handleRetryFailed([log.id])}
-                            className="bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 rounded-lg text-[11px] font-bold px-2.5 py-1"
+                            variant="ghost"
+                            disabled={isDeletingLogs}
+                            onClick={() => handleDeleteLogs({ logIds: [log.id] })}
+                            title="حذف الرسالة من السجل"
+                            className="text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg px-2 py-1"
                           >
-                            <RotateCcw className="h-3 w-3 ml-1" />
-                            إعادة إرسال
+                            <Trash2 className="h-3.5 w-3.5" />
                           </Button>
-                        )}
+                        </div>
                       </td>
                     </tr>
                   ))

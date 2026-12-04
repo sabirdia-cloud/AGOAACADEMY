@@ -2060,4 +2060,15 @@ export const api = {
     }
     return res.data;
   },
+
+  deleteWhatsAppLogs: async (options: { logIds?: number[]; deleteAll?: boolean; statusFilter?: string }) => {
+    const res = await api.invokeWhatsAppBackend({
+      action: 'delete_logs',
+      ...options,
+    });
+    if (!res.ok || res.data?.ok === false) {
+      throw new Error(res.data?.error || 'تعذر حذف سجلات الرسائل');
+    }
+    return res.data;
+  },
 };
