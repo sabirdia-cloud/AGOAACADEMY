@@ -13,6 +13,7 @@ import {
   Menu, ArrowLeft, Flashlight, Send, Sparkles, ShoppingBag
 } from "lucide-react";
 import { FUTPlayerCard } from "@/components/FUTPlayerCard";
+import { findPlayerByCode } from "@/lib/barcode";
 
 // ─── Google Font ───────────────────────────────────────────────────────────────
 const FONT_LINK = `@import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap');`;
@@ -1268,25 +1269,11 @@ function QRScannerView({
 
   const resolvePlayer = (rawText: string): ScanEntry | null => {
     const trimmed = rawText.trim();
-    let found: any = null;
+    let found: any = findPlayerByCode(players, trimmed);
 
-    if (trimmed.startsWith("ULTRA-")) {
-      const idNum = parseInt(trimmed.replace("ULTRA-", ""));
-      if (!isNaN(idNum)) found = players.find((p: any) => p.player_id === idNum);
-    }
-    if (!found) {
-      const numId = parseInt(trimmed);
-      if (!isNaN(numId)) found = players.find((p: any) => p.player_id === numId);
-    }
-    if (!found && trimmed.includes("player/")) {
-      const parts = trimmed.split("player/")[1]?.split("/");
-      const idPart = parts?.[0]?.replace(/\D/g, "");
-      if (idPart) found = players.find((p: any) => String(p.player_id) === idPart);
-    }
     if (!found) {
       found = players.find((p: any) =>
         p.name === trimmed ||
-        p.qr_code === trimmed ||
         trimmed.includes(String(p.player_id))
       );
     }

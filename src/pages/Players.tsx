@@ -16,6 +16,7 @@ import * as XLSX from "xlsx";
 import { saveAs } from "file-saver";
 import { FUTPlayerCard } from "@/components/FUTPlayerCard";
 import { cn } from "@/lib/utils";
+import { findPlayerByCode, getPlayerBarcodeValue } from "@/lib/barcode";
 
 export function Players() {
   const { user } = useAuth();
@@ -719,7 +720,8 @@ export function Players() {
         String(p.player_id).includes(searchQuery) ||
         (p.phone || "").includes(searchQuery) ||
         (p.parent_username || "").includes(searchQuery) ||
-        (p.qr_code || "").includes(searchQuery);
+        (p.qr_code || "").includes(searchQuery) ||
+        getPlayerBarcodeValue(p).includes(searchQuery.trim());
 
       const playerCat = p.category || (p.team_id && teams.find((t: any) => t.team_id === p.team_id)?.category);
 
@@ -2683,7 +2685,10 @@ export function Players() {
       <QRScannerModal
         isOpen={isQrScannerOpen}
         onClose={() => setIsQrScannerOpen(false)}
-        onScan={(code) => setSearchQuery(code)}
+        onScan={(code) => {
+          const matched = findPlayerByCode(players, code);
+          setSearchQuery(matched ? matched.name : code);
+        }}
         players={players}
       />
       {/* Private Message Modal */}

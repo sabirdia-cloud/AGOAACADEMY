@@ -75,3 +75,64 @@ export function isPlayerBarcodeUnique(
     return getPlayerBarcodeValue(p) === barcodeValue;
   });
 }
+
+/**
+ * Unified player lookup for both 1D Barcodes (CODE128: YYYYMMDD + 7-digit reg)
+ * and 2D QR Codes (qr_code, ULTRA-xxxxx, PLAYER:id, profile URL, or raw player_id).
+ */
+export function findPlayerByCode(players: any[], rawCode: string): any | null {
+  const cleanText = String(rawCode || "").trim();
+  if (!cleanText || !players || players.length === 0) return null;
+
+  // 1. Exact 1D CODE128 Barcode match (e.g. 202007250000303)
+  const byBarcode = players.find((p: any) => getPlayerBarcodeValue(p) === cleanText);
+  if (byBarcode) return byBarcode;
+
+  // 2. Exact saved QR code match (e.g. ULTRA-00303)
+  const byQR = players.find((p: any) => p.qr_code && String(p.qr_code).trim() === cleanText);
+  if (byQR) return byQR;
+
+  // 3. ULTRA-xxxxx prefix
+  if (cleanText.toUpperCase().startsWith("ULTRA-")) {
+    const idNum = parseInt(cleanText.slice(6).replace(/\D/g, ""), 10);
+    if (!isNaN(idNum)) {
+      const byUltra = players.find((p: any) => Number(p.player_id) === idNum);
+      if (byUltra) return byUltra;
+    }
+  }
+
+  // 4. PLAYER:id prefix
+  if (cleanText.toUpperCase().startsWith("PLAYER:")) {
+    const idStr = cleanText.split(":")[1]?.replace(/\D/g, "");
+    if (idStr) {
+      const byPrefix = players.find((p: any) => String(p.player_id) === idStr);
+      if (byPrefix) return byPrefix;
+    }
+  }
+
+  // 5. Profile URL (/player/... or player/...)
+  if (cleanText.includes("player/")) {
+    const parts = cleanText.split("player/")[1]?.split("/");
+    const idPart = parts?.find((s: string) => /^\d+$/.test(s.replace(/\D/g, "")))?.replace(/\D/g, "");
+    if (idPart) {
+      const byUrl = players.find((p: any) => String(p.player_id) === idPart);
+      if (byUrl) return byUrl;
+    }
+  }
+
+  // 6. Legacy computed QR (5-digit id + DDMMYYYY)
+  const byLegacyComputed = players.find((p: any) => {
+    const idStr = String(p.player_id || "").padStart(5, "0");
+    const dateStr = p.birth_date ? String(p.birth_date).split("-").reverse().join("") : "00000000";
+    return idStr + dateStr === cleanText;
+  });
+  if (byLegacyComputed) return byLegacyComputed;
+
+  // 7. Direct numeric player_id
+  if (/^\d+$/.test(cleanText)) {
+    const byId = players.find((p: any) => String(p.player_id) === cleanText);
+    if (byId) return byId;
+  }
+
+  return null;
+}

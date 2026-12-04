@@ -5,11 +5,11 @@ import { Plus, Search, CheckCircle, XCircle, Clock, Calendar, QrCode, Camera, Me
 import { Modal } from "@/components/ui/modal";
 import { ConfirmModal } from "@/components/ui/confirm-modal";
 import { api } from "@/services/api";
-import { Html5QrcodeScanner } from "html5-qrcode";
+import { Html5QrcodeScanner, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { useAuth } from "@/services/AuthContext";
 import { QRScannerModal } from "@/components/QRScannerModal";
 import { PrintPortal } from "@/components/PrintPortal";
-import { getPlayerBarcodeValue } from "@/lib/barcode";
+import { findPlayerByCode, getPlayerBarcodeValue } from "@/lib/barcode";
 import { AttendanceReportTemplate } from "@/components/PrintTemplates";
 import { AdminScannerReportTemplate } from "@/components/AdminScannerReportTemplate";
 import { LayoutDashboard, FileText, Printer, ChevronDown, ChevronUp, WifiOff, Wifi, RefreshCw } from "lucide-react";
@@ -396,7 +396,16 @@ export function Attendance() {
       try {
         const newScanner = new Html5QrcodeScanner(
           scannerId,
-          { fps: 10, qrbox: { width: 220, height: 220 } },
+          {
+            fps: 12,
+            qrbox: { width: 260, height: 180 },
+            formatsToSupport: [
+              Html5QrcodeSupportedFormats.QR_CODE,
+              Html5QrcodeSupportedFormats.CODE_128,
+              Html5QrcodeSupportedFormats.CODE_39,
+              Html5QrcodeSupportedFormats.EAN_13,
+            ],
+          },
           false
         );
         newScanner.render(
@@ -868,6 +877,7 @@ export function Attendance() {
     return playerName.includes(s) ||
       String(a.player_id).includes(searchTerm) ||
       (player?.qr_code || "").includes(searchTerm) ||
+      (player ? getPlayerBarcodeValue(player).includes(searchTerm.trim()) : false) ||
       (player?.father_name || "").toLowerCase().includes(s);
   });
 

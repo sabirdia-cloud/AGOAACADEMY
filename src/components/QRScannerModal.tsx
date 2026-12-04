@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Html5QrcodeScanner } from "html5-qrcode";
+import { Html5QrcodeScanner, Html5QrcodeSupportedFormats } from "html5-qrcode";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 import { QrCode, UserCheck } from "lucide-react";
+import { findPlayerByCode } from "@/lib/barcode";
 
 interface QRScannerModalProps {
     isOpen: boolean;
@@ -24,40 +25,7 @@ export function QRScannerModal({ isOpen, onClose, onScan, players }: QRScannerMo
         const handleDecodedText = (decodedText: string) => {
             let foundName: string | null = null;
             if (players && players.length > 0) {
-                // Helper to compute expected QR code
-                const computeQR = (p: any): string => {
-                    if (p.qr_code) return p.qr_code;
-                    const idStr = String(p.player_id || "").padStart(5, '0');
-                    const dateStr = p.birth_date
-                        ? p.birth_date.split('-').reverse().join('')
-                        : '00000000';
-                    return idStr + dateStr;
-                };
-
-                const cleanText = decodedText.trim();
-                const pByQR = players.find(p => p.qr_code && p.qr_code === cleanText);
-                
-                const pByID = cleanText.startsWith("PLAYER:")
-                    ? players.find(p => String(p.player_id) === cleanText.split(":")[1].replace(/\D/g, ''))
-                    : null;
-                
-                const pByURL = cleanText.includes("/player/")
-                    ? players.find(p => {
-                        const parts = cleanText.split("/player/")[1]?.split("/");
-                        const idPart = parts?.find(s => /^\d+$/.test(s.replace(/\D/g, '')))?.replace(/\D/g, '');
-                        return idPart && String(p.player_id) === idPart;
-                      })
-                    : null;
-
-                const pByComputed = !pByQR && !pByID && !pByURL
-                    ? players.find(p => computeQR(p) === cleanText)
-                    : null;
-                
-                const pByNum = !pByQR && !pByID && !pByURL && !pByComputed && /^\d+$/.test(cleanText)
-                    ? players.find(p => String(p.player_id) === cleanText)
-                    : null;
-
-                const foundPlayer = pByQR || pByID || pByURL || pByComputed || pByNum;
+                const foundPlayer = findPlayerByCode(players, decodedText);
                 if (foundPlayer) {
                     foundName = foundPlayer.name;
                     setScannedPlayerName(foundName);
@@ -83,8 +51,8 @@ export function QRScannerModal({ isOpen, onClose, onScan, players }: QRScannerMo
         const handleKeyDown = (e: KeyboardEvent) => {
             const currentTime = Date.now();
             
-            // If the time between keystrokes is too long (> 50ms), it's probably manual typing
-            if (currentTime - lastTime > 50) {
+            // If the time between keystrokes is too long (> 100ms), it's probably manual typing
+            if (currentTime - lastTime > 100) {
                 buffer = '';
             }
             lastTime = currentTime;
@@ -110,7 +78,16 @@ export function QRScannerModal({ isOpen, onClose, onScan, players }: QRScannerMo
         const timer = setTimeout(() => {
             const scanner = new Html5QrcodeScanner(
                 "qr-reader",
-                { fps: 10, qrbox: { width: 250, height: 250 } },
+                {
+                    fps: 12,
+                    qrbox: { width: 260, height: 180 },
+                    formatsToSupport: [
+                        Html5QrcodeSupportedFormats.QR_CODE,
+                        Html5QrcodeSupportedFormats.CODE_128,
+                        Html5QrcodeSupportedFormats.CODE_39,
+                        Html5QrcodeSupportedFormats.EAN_13,
+                    ],
+                },
                     /* verbose= */ false
             );
 
