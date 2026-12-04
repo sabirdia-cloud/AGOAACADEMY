@@ -9,6 +9,7 @@ import { Html5QrcodeScanner } from "html5-qrcode";
 import { useAuth } from "@/services/AuthContext";
 import { QRScannerModal } from "@/components/QRScannerModal";
 import { PrintPortal } from "@/components/PrintPortal";
+import { getPlayerBarcodeValue } from "@/lib/barcode";
 import { AttendanceReportTemplate } from "@/components/PrintTemplates";
 import { AdminScannerReportTemplate } from "@/components/AdminScannerReportTemplate";
 import { LayoutDashboard, FileText, Printer, ChevronDown, ChevronUp, WifiOff, Wifi, RefreshCw } from "lucide-react";
@@ -315,23 +316,24 @@ export function Attendance() {
       return idStr + dateStr;
     };
 
-    const pByQR = players.find((p: any) => p.qr_code && p.qr_code === cleanText);
-    const pByPREFIX = !pByQR && cleanText.startsWith("PLAYER:")
+    const pByBarcode = players.find((p: any) => getPlayerBarcodeValue(p) === cleanText);
+    const pByQR = !pByBarcode ? players.find((p: any) => p.qr_code && p.qr_code === cleanText) : null;
+    const pByPREFIX = !pByBarcode && !pByQR && cleanText.startsWith("PLAYER:")
       ? players.find((p: any) => String(p.player_id) === cleanText.split(":")[1].replace(/\D/g, ''))
       : null;
-    const pByURL = !pByQR && !pByPREFIX && cleanText.includes("/player/")
+    const pByURL = !pByBarcode && !pByQR && !pByPREFIX && cleanText.includes("/player/")
       ? players.find((p: any) => {
           const parts = cleanText.split("/player/")[1]?.split("/");
           const idPart = parts?.find((s: string) => /^\d+$/.test(s.replace(/\D/g, '')))?.replace(/\D/g, '');
           return idPart && String(p.player_id) === idPart;
         })
       : null;
-    const pByComputed = !pByQR && !pByPREFIX && !pByURL ? players.find((p: any) => computeQR(p) === cleanText) : null;
-    const pById = !pByQR && !pByPREFIX && !pByURL && !pByComputed && /^\d+$/.test(cleanText)
+    const pByComputed = !pByBarcode && !pByQR && !pByPREFIX && !pByURL ? players.find((p: any) => computeQR(p) === cleanText) : null;
+    const pById = !pByBarcode && !pByQR && !pByPREFIX && !pByURL && !pByComputed && /^\d+$/.test(cleanText)
       ? players.find((p: any) => String(p.player_id) === cleanText)
       : null;
 
-    const foundPlayer = pByQR || pByPREFIX || pByURL || pByComputed || pById;
+    const foundPlayer = pByBarcode || pByQR || pByPREFIX || pByURL || pByComputed || pById;
 
     if (!foundPlayer) {
       setAdminScanMessage({ text: `❌ لم يتم التعرف على هذه البطاقة`, type: 'error' });
@@ -436,14 +438,15 @@ export function Attendance() {
     let playerId: number | null = null;
     const cleanText = decodedText.trim();
 
-    // Try various matching strategies
-    const pByQR = players.find(p => p.qr_code && p.qr_code === cleanText);
+    // Try various matching strategies (1D CODE128 barcode first, then QR/URL/ID)
+    const pByBarcode = players.find(p => getPlayerBarcodeValue(p) === cleanText);
+    const pByQR = !pByBarcode ? players.find(p => p.qr_code && p.qr_code === cleanText) : null;
     
-    const pByPREFIX = !pByQR && cleanText.startsWith("PLAYER:") 
+    const pByPREFIX = !pByBarcode && !pByQR && cleanText.startsWith("PLAYER:") 
       ? players.find(p => String(p.player_id) === cleanText.split(":")[1].replace(/\D/g, '')) 
       : null;
     
-    const pByURL = !pByQR && !pByPREFIX && cleanText.includes("/player/")
+    const pByURL = !pByBarcode && !pByQR && !pByPREFIX && cleanText.includes("/player/")
       ? players.find(p => {
           const parts = cleanText.split("/player/")[1]?.split("/");
           const idPart = parts?.find(s => /^\d+$/.test(s.replace(/\D/g, '')))?.replace(/\D/g, '');
@@ -451,7 +454,7 @@ export function Attendance() {
         })
       : null;
 
-    const pByComputed = !pByQR && !pByPREFIX && !pByURL ? players.find(p => computeQR(p) === cleanText) : null;
+    const pByComputed = !pByBarcode && !pByQR && !pByPREFIX && !pByURL ? players.find(p => computeQR(p) === cleanText) : null;
     
     const foundPlayer = pByQR || pByPREFIX || pByURL || pByComputed;
 

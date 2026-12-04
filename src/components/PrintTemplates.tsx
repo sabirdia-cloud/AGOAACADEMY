@@ -1,5 +1,7 @@
 import React from "react";
 import { QRCodeSVG } from "qrcode.react";
+import { PlayerBarcodeSVG } from "./PlayerBarcodeSVG";
+import { getPlayerBarcodeValue } from "@/lib/barcode";
 import {
   Users, Calendar, Phone, Shield, MapPin,
   TrendingUp, Activity, ClipboardCheck, User,
@@ -276,6 +278,7 @@ export const PlayerCardTemplate: React.FC<PlayerCardProps> = ({ player, teamName
   const kitNumber = player?.kit_number || player?.uniform_number || player?.number || '';
   const position = player?.position || '';
   const licenseNumber = String(player?.player_id || player?.id || 1).padStart(7, '0');
+  const barcodeValue = getPlayerBarcodeValue(player);
 
   // Format birth date cleanly
   const formatBirth = (dateStr?: string) => {
@@ -584,35 +587,25 @@ export const PlayerCardTemplate: React.FC<PlayerCardProps> = ({ player, teamName
           </span>
         </div>
 
-        {/* Center: Barcode & License Number */}
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-          <div style={{ 
-            height: '3.2mm', 
-            width: '24mm', 
-            display: 'flex', 
-            gap: '0.25mm',
-            backgroundColor: '#ffffff', 
-            padding: '0.2mm 0.5mm', 
-            border: '0.5px solid #cbd5e1',
-            borderRadius: '1.5px',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}>
-            {[...Array(20)].map((_, i) => (
-              <div 
-                key={i} 
-                style={{ 
-                  flex: 1, 
-                  backgroundColor: '#0f172a', 
-                  height: '100%', 
-                  width: i % 3 === 0 ? '0.6mm' : i % 5 === 0 ? '0.4mm' : '0.2mm' 
-                }} 
-              />
-            ))}
-          </div>
-          <span style={{ fontSize: '5.8px', fontWeight: '900', color: '#0f172a', fontFamily: 'monospace', letterSpacing: '0.8px', marginTop: '0.5px', lineHeight: 1 }}>
-            DZ•{licenseNumber}
-          </span>
+        {/* Center: 1D CODE128 SVG Barcode (Quiet Zone >= 10px, #FFFFFF bg, #000000 bars) */}
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: '#FFFFFF',
+          padding: '0.4mm 1mm',
+          borderRadius: '2px',
+          border: '0.5px solid #cbd5e1'
+        }}>
+          <PlayerBarcodeSVG
+            value={barcodeValue}
+            height={18}
+            barWidth={1.05}
+            fontSize={8}
+            margin={10}
+            style={{ width: '38mm', height: '9.2mm' }}
+          />
         </div>
 
         {/* Left: Scannable QR Code */}
