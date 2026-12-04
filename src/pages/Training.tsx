@@ -32,8 +32,19 @@ export function Training() {
   const [teams, setTeams] = useState<any[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [coaches, setCoaches] = useState<any[]>([]);
+  const [players, setPlayers] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Automated WhatsApp Modal states (schedule & training finish)
+  const [waModalOpen, setWaModalOpen] = useState(false);
+  const [waModalTitle, setWaModalTitle] = useState("إرسال برنامج الحصص التدريبية (WhatsApp)");
+  const [waTargetTeamIds, setWaTargetTeamIds] = useState<number[]>([]);
+  const [waMessage, setWaMessage] = useState("");
+  const [waMode, setWaMode] = useState<"template" | "text">("template");
+  const [waTemplateName, setWaTemplateName] = useState("agoa_notice_v2");
+  const [waTemplateParamsText, setWaTemplateParamsText] = useState("{name}");
+  const [isSendingWa, setIsSendingWa] = useState(false);
 
   // View & Filter states
   const [viewType, setViewType] = useState<'coaches' | 'weekly' | 'list'>('weekly');
@@ -136,6 +147,7 @@ export function Training() {
     try { teamsData = await api.getTeams(); } catch (e) { console.error('teams:', e); }
     try { sessionsData = await api.getTraining(); } catch (e) { console.error('training:', e); }
     try { coachesData = await api.getCoaches(); setCoaches(coachesData || []); } catch (e) { console.error('coaches:', e); }
+    try { const playersData = await api.getPlayers(); setPlayers(playersData || []); } catch (e) { console.error('players:', e); }
 
     if (user?.role === 'coach' && (coachId || user?.category)) {
       let coachTeams = teamsData.filter(t =>
@@ -322,29 +334,115 @@ export function Training() {
     setIsModalOpen(true);
   };
 
-  const handleNotifyParents = async (session: any) => {
-    try {
-      const team = teams.find(t => t.team_id === session.team_id);
-      if (!team) return;
+  const buildConciseSessionLine = (s: any) => {
+    const team = teams.find(t => Number(t.team_id) === Number(s.team_id));
+    const coach = getSessionCoach(s);
+    const cat = team?.category || "";
+    const groupName = team?.team_name || team?.name || "فوج";
+    const coachName = coach?.name || "المدرب";
+    const loc = s.location || "الملعب";
+    return `⚽ ${cat} (${groupName}) | 👨‍🏫 ${coachName} | ⏰ ${s.date} (${s.start_time}-${s.end_time}) | 📍 ${loc}`;
+  };
 
-      const coach = getSessionCoach(session);
-      const duration = getDurationText(session.start_time, session.end_time);
-      const academyTitle = settings?.name || "أكاديمية كرة القدم";
-      const msg = `📢 *تذكير بحصة تدريبية - ${academyTitle}*\n\n⚽ *الفريق:* ${team.category} (${team.team_name})\n👨‍🏫 *المدرب المشرف:* الكابتن ${coach?.name || 'مدرب الفوج'}\n📅 *اليوم:* ${getDayName(session.date)} (${session.date})\n⏰ *التوقيت:* من ${session.start_time} إلى ${session.end_time} ${duration ? `(${duration})` : ''}\n📍 *المكان:* ${session.location || "الملعب الرئيسي"}\n\nيرجى التواجد بالزي الرياضي الكامل قبل بداية الحصة بـ 15 دقيقة مع إحضار قارورة ماء شخصية. نتمنى لكم حصة موفقة وممتعة! 🌟`;
+  const openWaScheduleModal = (sessionList: any[], title = "إرسال برنامج الحصص التدريبية (WhatsApp)") => {
+    const valid = (sessionList || []).filter(s => s && s.team_id);
+    const teamIds = Array.from(new Set(valid.map(s => Number(s.team_id))));
+    const lines = valid.slice(0, 12).map(buildConciseSessionLine).join("\n");
+    const msg = `السلام عليكم {name}،\n📢 برنامج الحصص التدريبية المبرمجة:\n${lines}${valid.length > 12 ? `\n... (+${valid.length - 12} حصص أخرى)` : ""}`;
+    setWaModalTitle(title);
+    setWaTargetTeamIds(teamIds);
+    setWaMessage(msg);
+    setWaModalOpen(true);
+  };
 
-      // 1. Direct system notification to parents table
-      await api.notifyParentsOfTeam(session.team_id, msg, 'تدريب');
+  const openWaFinishModal = (session: any) => {
+    const team = teams.find(t => Number(t.team_id) === Number(session.team_id));
+    const coach = getSessionCoach(session);
+    const msg = `السلام عليكم {name}،\n✅ نعلمكم بانتهاء الحصة التدريبية الآن:\n⚽ الفئة: ${team?.category || ""} | الفوج: ${team?.team_name || team?.name || ""}\n👨‍🏫 المدرب: ${coach?.name || "المدرب"}\n⏰ التوقيت: ${session.start_time} - ${session.end_time}\n📍 الملعب: ${session.location || "الملعب"}\nيمكنكم الآن الاطمئنان أو استلام أبنائكم.`;
+    setWaModalTitle("تنبيه انتهاء الحصة التدريبية (WhatsApp)");
+    setWaTargetTeamIds(session.team_id ? [Number(session.team_id)] : []);
+    setWaMessage(msg);
+    setWaModalOpen(true);
+  };
 
-      // 2. Open WhatsApp Web / App share option for coach
-      const encodedMsg = encodeURIComponent(msg);
-      const whatsappUrl = `https://wa.me/?text=${encodedMsg}`;
-      window.open(whatsappUrl, '_blank');
+  const waTargetedRecipients = useMemo(() => {
+    const map = new Map<string, { player_id: number; parent_id: number | null; name: string; playerName: string; phone: string; category: string | null; teamName: string | null }>();
+    const teamSet = new Set(waTargetTeamIds);
+    (players || []).forEach((p: any) => {
+      if (!p.phone) return;
+      if (teamSet.size > 0 && !teamSet.has(Number(p.team_id))) return;
+      const clean = String(p.phone).replace(/\D/g, "");
+      if (!clean || clean.length < 8) return;
+      if (!map.has(clean)) {
+        const team = teams.find(t => Number(t.team_id) === Number(p.team_id));
+        map.set(clean, {
+          player_id: Number(p.player_id),
+          parent_id: p.parent_id ? Number(p.parent_id) : null,
+          name: p.father_name || `ولي أمر ${p.name}`,
+          playerName: p.name,
+          phone: String(p.phone),
+          category: p.category || null,
+          teamName: team?.team_name || team?.name || null,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [players, teams, waTargetTeamIds]);
 
-      alert("✅ تم إعداد رسالة الواتساب وإرسال التنبيه للأولياء عبر المنصة بنجاح.");
-    } catch (error) {
-      console.error("Failed to notify parents:", error);
-      alert("❌ حدث خطأ أثناء إرسال التنبيهات.");
+  const handleSendTrainingWhatsApp = async () => {
+    if (waTargetedRecipients.length === 0) {
+      alert("لا توجد أرقام هواتف مسجلة لأولياء الأفواج المستهدفة.");
+      return;
     }
+    if (waMode === "text" && !waMessage.trim()) return;
+    if (waMode === "template" && !waTemplateName.trim()) return;
+
+    setIsSendingWa(true);
+    try {
+      // 1. Internal platform notification for each team
+      await Promise.all(
+        waTargetTeamIds.map(tid =>
+          api.notifyParentsOfTeam(tid, waMessage.replace(/\{name\}/g, "ولي الأمر"), "تدريب").catch(() => {})
+        )
+      );
+
+      // 2. Automated Kapso WhatsApp sending
+      const parsedParams = waTemplateParamsText
+        .split("\n")
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const res = await api.sendWhatsAppBatch({
+        recipients: waTargetedRecipients.map(r => ({
+          parent_id: r.parent_id,
+          player_id: r.player_id,
+          name: r.name,
+          phone: r.phone,
+          category: r.category,
+          team_name: r.teamName,
+        })),
+        message: waMessage.trim(),
+        messageType: "training",
+        preventDuplicates: false,
+        sendMode: waMode,
+        templateName: waMode === "template" ? waTemplateName.trim() : undefined,
+        templateLanguage: "ar",
+        templateParams: waMode === "template" ? parsedParams : undefined,
+      });
+
+      setWaModalOpen(false);
+      alert(
+        `✅ تمت معالجة الإرسال الآلي:\n• تم الإرسال: ${res?.sentCount || 0}\n• فشل: ${res?.failedCount || 0}`
+      );
+    } catch (e: any) {
+      alert(e?.message || "تعذر الإرسال عبر WhatsApp.");
+    } finally {
+      setIsSendingWa(false);
+    }
+  };
+
+  const handleNotifyParents = async (session: any) => {
+    openWaScheduleModal([session], "إرسال إشعار الحصة التدريبية (WhatsApp)");
   };
 
   // Helper date filters
@@ -509,6 +607,15 @@ export function Training() {
 
           {/* Action buttons */}
           <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+            <Button
+              onClick={() => openWaScheduleModal(filteredSessions.length > 0 ? filteredSessions : sessions)}
+              variant="outline"
+              className="bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/40 text-emerald-300 hover:text-emerald-200 font-black h-11 px-4 rounded-xl shadow-md gap-2 flex-1 sm:flex-initial"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>إرسال برنامج الحصص (WhatsApp)</span>
+            </Button>
+
             <Button
               onClick={() => setIsPrintModalOpen(true)}
               variant="outline"
@@ -1141,10 +1248,20 @@ export function Training() {
                                       variant="ghost"
                                       size="icon"
                                       onClick={() => handleNotifyParents(session)}
-                                      title="تنبيه بالواتساب"
+                                      title="إرسال برنامج الحصة (WhatsApp)"
                                       className="h-8 w-8 text-amber-400 hover:bg-amber-400/15 rounded-lg"
                                     >
                                       <Bell className="w-4 h-4" />
+                                    </Button>
+
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      onClick={() => openWaFinishModal(session)}
+                                      title="تنبيه انتهاء التدريب (WhatsApp)"
+                                      className="h-8 w-8 text-emerald-400 hover:bg-emerald-400/15 rounded-lg"
+                                    >
+                                      <CheckCircle className="w-4 h-4" />
                                     </Button>
 
                                     {canManage && (
@@ -1294,10 +1411,19 @@ export function Training() {
                               variant="ghost"
                               size="icon"
                               onClick={() => handleNotifyParents(session)}
-                              title="تنبيه بالواتساب"
+                              title="إرسال برنامج الحصة (WhatsApp)"
                               className="h-8 w-8 text-amber-400 hover:bg-amber-400/15 rounded-lg"
                             >
                               <Bell className="w-3.5 h-3.5" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => openWaFinishModal(session)}
+                              title="تنبيه انتهاء التدريب (WhatsApp)"
+                              className="h-8 w-8 text-emerald-400 hover:bg-emerald-400/15 rounded-lg"
+                            >
+                              <CheckCircle className="w-3.5 h-3.5" />
                             </Button>
                             {canManage && (
                               <>
@@ -1455,7 +1581,15 @@ export function Training() {
                       className="border-zinc-700 hover:bg-zinc-800 text-amber-400 text-xs font-bold gap-1.5 h-10 px-3.5 rounded-xl"
                     >
                       <Bell className="w-4 h-4" />
-                      <span>واتساب الأولياء</span>
+                      <span>إرسال إشعار الحصة</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => openWaFinishModal(s)}
+                      className="border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-xs font-bold gap-1.5 h-10 px-3.5 rounded-xl"
+                    >
+                      <CheckCircle className="w-4 h-4" />
+                      <span>انتهاء التدريب (تنبيه)</span>
                     </Button>
                   </div>
 
@@ -1758,6 +1892,105 @@ export function Training() {
           </div>
         </PrintPortal>
       )}
+
+      {/* ─── Automated Training WhatsApp Modal ─────────────────────────────── */}
+      <Modal isOpen={waModalOpen} onClose={() => setWaModalOpen(false)} title={waModalTitle} size="md">
+        <div className="space-y-4 pt-4" dir="rtl">
+          <div className="bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-3 text-xs text-emerald-200 space-y-1.5">
+            <div className="flex items-center justify-between font-bold">
+              <span>أولياء الأفواج المستهدفة (بدون تكرار):</span>
+              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-black">
+                {waTargetedRecipients.length} ولي أمر
+              </span>
+            </div>
+            {waTargetedRecipients.length > 0 && (
+              <div className="max-h-24 overflow-y-auto space-y-1 border-t border-emerald-500/20 pt-1.5 text-[11px]">
+                {waTargetedRecipients.slice(0, 10).map((r) => (
+                  <div key={r.phone} className="flex justify-between gap-2">
+                    <span className="truncate">
+                      <strong className="text-white">{r.name}</strong>{" "}
+                      <span className="text-amber-300">({r.playerName})</span>
+                    </span>
+                    <span className="font-mono text-emerald-300 shrink-0" dir="ltr">{r.phone}</span>
+                  </div>
+                ))}
+                {waTargetedRecipients.length > 10 && (
+                  <p className="text-center text-zinc-400">... و {waTargetedRecipients.length - 10} آخرين</p>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setWaMode("template")}
+              className={cn(
+                "py-2 px-3 rounded-xl text-xs font-black border transition",
+                waMode === "template"
+                  ? "bg-emerald-500 text-black border-emerald-400"
+                  : "bg-zinc-950 text-zinc-400 border-zinc-800"
+              )}
+            >
+              قالب معتمد (إرسال مباشر)
+            </button>
+            <button
+              type="button"
+              onClick={() => setWaMode("text")}
+              className={cn(
+                "py-2 px-3 rounded-xl text-xs font-black border transition",
+                waMode === "text"
+                  ? "bg-sky-500 text-black border-sky-400"
+                  : "bg-zinc-950 text-zinc-400 border-zinc-800"
+              )}
+            >
+              نص حر (نافذة 24 ساعة)
+            </button>
+          </div>
+
+          {waMode === "template" && (
+            <div className="space-y-2 bg-zinc-950 border border-zinc-800 rounded-xl p-3">
+              <label className="block text-[11px] font-bold text-zinc-400">اسم القالب المعتمد في Kapso:</label>
+              <input
+                type="text"
+                value={waTemplateName}
+                onChange={(e) => setWaTemplateName(e.target.value)}
+                placeholder="agoa_notice_v2"
+                dir="ltr"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs text-emerald-300 font-mono"
+              />
+              <label className="block text-[11px] font-bold text-zinc-400">متغيرات القالب (سطر لكل متغير):</label>
+              <textarea
+                rows={2}
+                value={waTemplateParamsText}
+                onChange={(e) => setWaTemplateParamsText(e.target.value)}
+                placeholder="{name}"
+                className="w-full bg-zinc-900 border border-zinc-700 rounded-lg px-3 py-1.5 text-xs text-zinc-200 resize-none"
+              />
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-zinc-300">نص الرسالة المختصرة</label>
+            <textarea
+              value={waMessage}
+              onChange={(e) => setWaMessage(e.target.value)}
+              className="w-full h-36 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 leading-relaxed focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setWaModalOpen(false)} className="border-zinc-800 text-zinc-300">إلغاء</Button>
+            <Button
+              onClick={handleSendTrainingWhatsApp}
+              disabled={isSendingWa || waTargetedRecipients.length === 0 || (waMode === "text" ? !waMessage.trim() : !waTemplateName.trim())}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+            >
+              {isSendingWa ? "جاري الإرسال..." : `تأكيد الإرسال الآلي (${waTargetedRecipients.length})`}
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* ─── Confirm Delete Modal ────────────────────────────────────────── */}
       <ConfirmModal
