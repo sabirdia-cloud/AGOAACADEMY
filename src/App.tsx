@@ -47,6 +47,7 @@ const CoachPayroll = lazy(() => import("./pages/CoachPayroll").then(m => ({ defa
 const TournamentPro = lazy(() => import("./pages/TournamentPro").then(m => ({ default: m.TournamentPro })));
 const PlayerPublicProfile = lazy(() => import("./pages/PlayerPublicProfile").then(m => ({ default: m.PlayerPublicProfile })));
 const SquadBuilder = lazy(() => import("./pages/SquadBuilder").then(m => ({ default: m.SquadBuilder })));
+const AttendancePortal = lazy(() => import("./pages/AttendancePortal").then(m => ({ default: m.AttendancePortal })));
 
 const PageLoader = () => (
   <div className="min-h-[50vh] flex flex-col items-center justify-center p-8 text-zinc-400">
@@ -129,6 +130,7 @@ function AppContent() {
           <Route path="/login" element={<Login />} />
           <Route path="/login/:type" element={<Login />} />
           <Route path="/parent-signup" element={<ParentSignup />} />
+          <Route path="/attendance-portal" element={<AttendancePortal />} />
 
           {/* PARENT SPECIFIC ROUTES (Global) */}
           <Route path="/parent-dashboard" element={<ProtectedRoute roles={['parent']}><ParentDashboard /></ProtectedRoute>} />

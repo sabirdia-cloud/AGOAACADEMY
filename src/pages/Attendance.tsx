@@ -16,6 +16,19 @@ import { LayoutDashboard, FileText, Printer, ChevronDown, ChevronUp, WifiOff, Wi
 import { pwaService } from "@/services/pwa";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/services/supabaseClient";
+import {
+  POS_MENU_ITEMS,
+  POSMenuId,
+  POSSettings,
+  DEFAULT_POS_SETTINGS,
+  EnrichedPlayer,
+  POSHomeView,
+  POSLiveCheckInView,
+  POSAllPlayersView,
+  POSGroupsView,
+  POSStatsView,
+  POSSettingsView,
+} from "@/components/attendance/AttendancePOSModules";
 
 export function Attendance() {
   const { user } = useAuth();
@@ -54,6 +67,28 @@ export function Attendance() {
 
   const [selectedTrainingId, setSelectedTrainingId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<'log' | 'reports' | 'scanner'>('log');
+  const [posMenu, setPosMenu] = useState<POSMenuId>('home');
+  const [posSettings, setPosSettings] = useState<POSSettings>(() => {
+    try {
+      const saved = localStorage.getItem('agoa_attendance_pos_settings');
+      return saved ? { ...DEFAULT_POS_SETTINGS, ...JSON.parse(saved) } : DEFAULT_POS_SETTINGS;
+    } catch {
+      return DEFAULT_POS_SETTINGS;
+    }
+  });
+
+  const handleUpdatePosSettings = (next: POSSettings) => {
+    setPosSettings(next);
+    try {
+      localStorage.setItem('agoa_attendance_pos_settings', JSON.stringify(next));
+    } catch {}
+  };
+
+  const handlePosNavigate = (tab: POSMenuId) => {
+    setPosMenu(tab);
+    if (tab === 'reports') setActiveTab('reports');
+    else setActiveTab('log');
+  };
   // Admin external scanner state
   const [adminScanLog, setAdminScanLog] = useState<Array<{
     id: number;
@@ -978,6 +1013,93 @@ export function Attendance() {
   const totalSessionPlayers = totalPresentCount + totalAbsentCount;
   const sessionAttendanceRate = totalSessionPlayers > 0 ? Math.round((totalPresentCount / totalSessionPlayers) * 100) : 0;
 
+  const enrichedPlayers: EnrichedPlayer[] = players.map((p) => {
+    const team = teams.find((t) => Number(t.team_id) === Number(p.team_id));
+    const coach = coaches.find((c) => Number(c.coach_id) === Number(team?.coach_id));
+    const currentMonth = new Date().getMonth() + 1;
+    const currentYear = new Date().getFullYear();
+    const isPaid = payments.some(
+      (pay) =>
+        Number(pay.player_id) === Number(p.player_id) &&
+        Number(pay.month) === currentMonth &&
+        Number(pay.year) === currentYear &&
+        (pay.status === 'خالص' || pay.status === 'paid')
+    );
+    const hasKit = kits.some(
+      (k) => Number(k.player_id) === Number(p.player_id) && k.status === 'تم التسليم'
+    );
+    return {
+      player_id: Number(p.player_id),
+      name: p.name || 'غير محدد',
+      birth_date: p.birth_date,
+      phone: p.phone,
+      qr_code: p.qr_code,
+      registration_number: p.registration_number,
+      team_id: p.team_id,
+      category: team?.category || p.category || 'غير محدد',
+      teamName: team?.team_name || 'بدون فوج',
+      coachName: coach?.name || 'غير معين',
+      barcodeValue: getPlayerBarcodeValue(p),
+      isPaid,
+      hasKit,
+    };
+  });
+
+  const handlePOSQuickCheckIn = async (
+    player: EnrichedPlayer,
+    status: 'حاضر' | 'متأخر' | 'غائب',
+    trainingIdOverride?: number
+  ): Promise<{ ok: boolean; duplicate?: boolean; message: string }> => {
+    const targetTrainingId = trainingIdOverride || selectedTrainingId || trainings[0]?.training_id;
+    if (!targetTrainingId) {
+      return { ok: false, message: 'يرجى تحديد الحصة التدريبية أولاً.' };
+    }
+
+    const alreadyInSession = attendance.some(
+      (a) =>
+        Number(a.player_id) === Number(player.player_id) &&
+        Number(a.training_id) === Number(targetTrainingId)
+    );
+
+    if (posSettings.preventDuplicates && alreadyInSession) {
+      if (posSettings.soundEnabled) playBeep('error');
+      return {
+        ok: false,
+        duplicate: true,
+        message: `تنبيه: اللاعب "${player.name}" مسجل مسبقاً في هذه الحصة ولا يمكن تكرار التسجيل.`,
+      };
+    }
+
+    const now = new Date();
+    const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const trainingObj = trainings.find((t) => Number(t.training_id) === Number(targetTrainingId));
+    const dateStr = trainingObj?.date || now.toISOString().split('T')[0];
+
+    try {
+      await api.addAttendance({
+        player_id: player.player_id,
+        training_id: targetTrainingId,
+        status,
+        check_in_time: status === 'غائب' ? null : timeStr,
+        date: dateStr,
+      });
+      if (posSettings.soundEnabled) playBeep('success');
+      await loadData();
+      return {
+        ok: true,
+        message: `تم تسجيل "${player.name}" (${status}) بنجاح في الحصة.`,
+      };
+    } catch (err: any) {
+      if (posSettings.soundEnabled) playBeep('error');
+      return {
+        ok: false,
+        message: `تعذر تسجيل الحضور في قاعدة البيانات: ${err?.message || 'خطأ غير متوقع'}`,
+      };
+    }
+  };
+
+  const showLegacyBody = isCoach || posMenu === 'log' || posMenu === 'reports' || activeTab === 'scanner';
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -1020,54 +1142,164 @@ export function Attendance() {
         </div>
       </div>
 
-      {user?.role === 'admin' && (
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b border-zinc-800 gap-2 pb-2 sm:pb-0">
-          <div className="flex flex-wrap">
-            <button
-              onClick={() => {
-                setActiveTab('log');
-                loadData();
-              }}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'log' ? 'border-emerald-500 text-emerald-500' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
-            >
-              <LayoutDashboard className="h-4 w-4 inline mr-2" />
-              سجل الحضور العام
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('reports');
-                loadData();
-              }}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'reports' ? 'border-emerald-500 text-emerald-500' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
-            >
-              <FileText className="h-4 w-4 inline mr-2" />
-              تقارير الحصص (بالفئة)
-            </button>
-            <button
-              onClick={() => {
-                setActiveTab('scanner');
-                loadData();
-                setTimeout(() => adminBarcodeInputRef.current?.focus(), 300);
-              }}
-              className={`px-4 py-2 text-sm font-medium transition-colors border-b-2 ${activeTab === 'scanner' ? 'border-blue-500 text-blue-400' : 'border-transparent text-zinc-400 hover:text-zinc-200'}`}
-            >
-              <ScanLine className="h-4 w-4 inline mr-2" />
-              بوابة الماسح الخارجي
-            </button>
+      {!isCoach && (
+        <div className="space-y-4">
+          {/* Arabic POS Main Navigation Bar */}
+          <div className="bg-zinc-900/70 border border-zinc-800/80 rounded-2xl p-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar">
+              {POS_MENU_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = posMenu === item.id && activeTab !== 'scanner';
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => handlePosNavigate(item.id)}
+                    className={cn(
+                      "flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all shrink-0",
+                      isActive
+                        ? "bg-emerald-600 text-white shadow-md shadow-emerald-950/40"
+                        : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70"
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2 self-end lg:self-center shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setActiveTab('scanner');
+                  loadData();
+                  setTimeout(() => adminBarcodeInputRef.current?.focus(), 300);
+                }}
+                className={cn(
+                  "h-9 border-zinc-800 text-xs font-bold gap-1.5 rounded-xl",
+                  activeTab === 'scanner' ? "border-blue-500 text-blue-400 bg-blue-500/10" : "text-zinc-300"
+                )}
+              >
+                <ScanLine className="h-3.5 w-3.5" />
+                الماسح الاحترافي
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={loadData}
+                className="h-9 border-zinc-800 text-zinc-300 hover:text-emerald-400 hover:border-emerald-500/50 text-xs gap-1.5 rounded-xl"
+              >
+                <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
+                تحديث
+              </Button>
+            </div>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={loadData}
-            className="h-8 border-zinc-800 text-zinc-300 hover:text-emerald-400 hover:border-emerald-500/50 text-xs gap-1.5 self-end sm:self-center"
-          >
-            <RefreshCw className={cn("h-3.5 w-3.5", isLoading && "animate-spin")} />
-            تحديث
-          </Button>
+
+          {/* POS Sub-Views */}
+          {activeTab !== 'scanner' && posMenu === 'home' && (
+            <POSHomeView
+              players={enrichedPlayers}
+              teams={teams}
+              coaches={coaches}
+              trainings={trainings}
+              attendance={attendance}
+              selectedTrainingId={selectedTrainingId}
+              onSelectTraining={setSelectedTrainingId}
+              onNavigate={handlePosNavigate}
+              onQuickCheckIn={handlePOSQuickCheckIn}
+              isOffline={isOffline}
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+            />
+          )}
+
+          {activeTab !== 'scanner' && posMenu === 'live' && (
+            <POSLiveCheckInView
+              players={enrichedPlayers}
+              teams={teams}
+              coaches={coaches}
+              trainings={trainings}
+              attendance={attendance}
+              selectedTrainingId={selectedTrainingId}
+              onSelectTraining={setSelectedTrainingId}
+              onNavigate={handlePosNavigate}
+              onQuickCheckIn={handlePOSQuickCheckIn}
+              isOffline={isOffline}
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+              onOpenCameraScanner={() => {
+                setSelectedTrainingId(selectedTrainingId || trainings[0]?.training_id || null);
+                setIsScannerOpen(true);
+                setIsBarcodeMode(false);
+                setIsNfcMode(false);
+                setActiveScanTab('camera');
+                stopNfcScan();
+              }}
+            />
+          )}
+
+          {activeTab !== 'scanner' && posMenu === 'players' && (
+            <POSAllPlayersView
+              players={enrichedPlayers}
+              teams={teams}
+              coaches={coaches}
+              trainings={trainings}
+              attendance={attendance}
+              selectedTrainingId={selectedTrainingId}
+              onSelectTraining={setSelectedTrainingId}
+              onNavigate={handlePosNavigate}
+              onQuickCheckIn={handlePOSQuickCheckIn}
+              isOffline={isOffline}
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+            />
+          )}
+
+          {activeTab !== 'scanner' && posMenu === 'groups' && (
+            <POSGroupsView
+              players={enrichedPlayers}
+              teams={teams}
+              coaches={coaches}
+              trainings={trainings}
+              attendance={attendance}
+              selectedTrainingId={selectedTrainingId}
+              onSelectTraining={setSelectedTrainingId}
+              onNavigate={handlePosNavigate}
+              onQuickCheckIn={handlePOSQuickCheckIn}
+              isOffline={isOffline}
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+            />
+          )}
+
+          {activeTab !== 'scanner' && posMenu === 'stats' && (
+            <POSStatsView
+              players={enrichedPlayers}
+              teams={teams}
+              coaches={coaches}
+              trainings={trainings}
+              attendance={attendance}
+              selectedTrainingId={selectedTrainingId}
+              onSelectTraining={setSelectedTrainingId}
+              onNavigate={handlePosNavigate}
+              onQuickCheckIn={handlePOSQuickCheckIn}
+              isOffline={isOffline}
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+            />
+          )}
+
+          {activeTab !== 'scanner' && posMenu === 'settings' && (
+            <POSSettingsView
+              posSettings={posSettings}
+              onUpdateSettings={handleUpdatePosSettings}
+            />
+          )}
         </div>
       )}
 
-      {activeTab === 'log' ? (
+      {showLegacyBody && activeTab === 'log' ? (
         <>
           {(isOffline || offlineCount > 0) && (
             <div className={`mt-4 p-4 rounded-xl border flex flex-col sm:flex-row items-center justify-between gap-4 animate-in fade-in duration-500 ${
@@ -2208,7 +2440,7 @@ export function Attendance() {
       </Modal>
 
       {/* Admin Reports View */}
-      {activeTab === 'reports' && (
+      {showLegacyBody && activeTab === 'reports' && (
         <div className="space-y-6 mt-4">
           {trainings.length === 0 ? (
             <div className="text-center py-20 text-zinc-500 bg-zinc-900/20 border border-dashed border-zinc-800 rounded-xl">

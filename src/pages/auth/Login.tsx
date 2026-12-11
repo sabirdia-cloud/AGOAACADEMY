@@ -5,13 +5,13 @@ import { useAuth } from '@/services/AuthContext';
 import { useAcademy } from '@/services/AcademyContext';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Trophy, Shield, UserCheck, ArrowRight, Lock, User, ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { Trophy, Shield, UserCheck, ArrowRight, Lock, User, ArrowLeft, CheckCircle2, ScanLine } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { cn } from "@/lib/utils";
 
 export function Login() {
   const { type } = useParams<{ type: string }>();
-  const [role, setRole] = useState<'admin' | 'coach' | 'parent'>('admin');
+  const [role, setRole] = useState<'admin' | 'coach' | 'parent' | 'attendance'>('admin');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -27,8 +27,8 @@ export function Login() {
   const academyName = settings?.name || 'نظام إدارة الأكاديمية';
 
   useEffect(() => {
-    if (type === 'admin' || type === 'coach' || type === 'parent') {
-      setRole(type as 'admin' | 'coach' | 'parent');
+    if (type === 'admin' || type === 'coach' || type === 'parent' || type === 'attendance') {
+      setRole(type as 'admin' | 'coach' | 'parent' | 'attendance');
     }
   }, [type]);
 
@@ -59,8 +59,16 @@ export function Login() {
           return;
         }
 
+        if (role === 'attendance' && user.role !== 'coach' && user.role !== 'admin') {
+          setError('هذا الفضاء مخصص للمدربين والإدارة فقط');
+          setIsLoading(false);
+          return;
+        }
+
         login(user);
-        if (user.role === 'parent') {
+        if (role === 'attendance') {
+          navigate('/attendance-portal');
+        } else if (user.role === 'parent') {
           navigate('/parent-dashboard');
         } else if (user.role === 'coach') {
           navigate('/academy/notebook');
@@ -80,7 +88,8 @@ export function Login() {
   const roleConfig = {
     admin: { label: 'الإدارة', icon: Shield, color: 'text-amber-500', bg: 'bg-amber-500/10' },
     coach: { label: 'المدربين', icon: Trophy, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
-    parent: { label: 'الأولياء', icon: UserCheck, color: 'text-blue-500', bg: 'bg-blue-500/10' }
+    parent: { label: 'الأولياء', icon: UserCheck, color: 'text-blue-500', bg: 'bg-blue-500/10' },
+    attendance: { label: 'تسجيل الحضور', icon: ScanLine, color: 'text-cyan-400', bg: 'bg-cyan-500/10' }
   };
 
   return (
@@ -146,8 +155,8 @@ export function Login() {
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Role Selection (Only if not fixed by URL) */}
             {!type && (
-                <div className="grid grid-cols-3 gap-3 p-1.5 bg-zinc-900 rounded-2xl border border-zinc-800">
-                    {(['parent', 'coach', 'admin'] as const).map((r) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-1.5 bg-zinc-900 rounded-2xl border border-zinc-800">
+                    {(['parent', 'coach', 'admin', 'attendance'] as const).map((r) => (
                         <button
                             key={r}
                             type="button"

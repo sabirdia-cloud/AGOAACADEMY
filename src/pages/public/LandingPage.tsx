@@ -5,7 +5,7 @@ import { api } from "@/services/api";
 import { Button } from "@/components/ui/button";
 import { 
   UserPlus, LogIn, Trophy, Shield, Star, Users, 
-  ChevronRight, ArrowLeft, Heart, Target, ClipboardCheck 
+  ChevronRight, ArrowLeft, Heart, Target, ClipboardCheck, ScanLine
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
@@ -59,6 +59,16 @@ export function LandingPage() {
             color: 'from-amber-500 to-orange-600',
             path: '/login/admin',
             btnText: 'دخول المسؤولين',
+        },
+        {
+            id: 'attendance-portal',
+            title: 'فضاء تسجيل حضور اللاعبين',
+            subtitle: 'Attendance POS',
+            desc: 'دخول كل مدرب لتسجيل حضور جميع اللاعبين بالباركود أو QR من شاشة واحدة.',
+            icon: ScanLine,
+            color: 'from-cyan-500 to-emerald-600',
+            path: '/attendance-portal',
+            btnText: 'دخول فضاء الحضور',
         }
     ];
 
@@ -134,7 +144,7 @@ export function LandingPage() {
                     </motion.div>
 
                     {/* Portal Grid */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-6xl mt-16">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 w-full max-w-7xl mt-16">
                         {portals.map((portal, idx) => (
                             <motion.div
                                 key={portal.id}
