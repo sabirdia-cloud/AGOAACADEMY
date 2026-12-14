@@ -110,6 +110,7 @@ export function Attendance() {
   const adminCameraScannerRef = useRef<any>(null);
   const [adminScannerSubTab, setAdminScannerSubTab] = useState<'present' | 'absent' | 'summary'>('present');
   const [isAdminPrintModalOpen, setIsAdminPrintModalOpen] = useState(false);
+  const [isDailyReportOpen, setIsDailyReportOpen] = useState(false);
   const [expandedSessions, setExpandedSessions] = useState<Set<number>>(new Set());
   const [printData, setPrintData] = useState<{ training: any, players: any[], attendance: any[] } | null>(null);
   const [isOffline, setIsOffline] = useState(!navigator.onLine);
@@ -1341,10 +1342,17 @@ export function Attendance() {
                 className="h-10 w-full bg-zinc-950 border border-zinc-800 rounded-lg pr-10 pl-4 text-sm text-zinc-200 focus:outline-none focus:border-emerald-500"
               />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => setIsFilterQrOpen(true)} className="h-10 border-zinc-800 text-zinc-400 hover:text-emerald-500">
                 <QrCode className="h-4 w-4 mr-2" />
                 بحث بالماسح
+              </Button>
+              <Button
+                onClick={() => setIsDailyReportOpen(true)}
+                className="h-10 bg-emerald-600 hover:bg-emerald-700 text-white font-bold gap-2"
+              >
+                <Printer className="h-4 w-4" />
+                طباعة تقرير حضور اليوم (جميع الفئات)
               </Button>
               <div className="flex items-center gap-2 px-3 py-1 bg-zinc-950/50 border border-zinc-800 rounded-lg text-[10px] text-zinc-500">
                 إجمالي السجلات: {filteredAttendance.length}
@@ -2674,6 +2682,130 @@ export function Attendance() {
           academySettings={academySettings}
           user={user}
         />
+      </PrintPortal>
+
+      <PrintPortal
+        isOpen={isDailyReportOpen}
+        onClose={() => setIsDailyReportOpen(false)}
+        title={`تقرير_حضور_اليوم_جميع_الفئات_${new Date().toISOString().split('T')[0]}`}
+        id="daily-all-categories-report"
+      >
+        {(() => {
+          const todayIso = new Date().toISOString().split('T')[0];
+          const todayTrainingIds = new Set(
+            trainings
+              .filter((t) => String(t.date || '').split('T')[0] === todayIso)
+              .map((t) => Number(t.training_id))
+          );
+          const todayRecords = attendance.filter((a) => {
+            const recDate = String(a.date || '').split('T')[0];
+            return recDate === todayIso || todayTrainingIds.has(Number(a.training_id));
+          });
+
+          // Group records by ordered category
+          const catMap = new Map<string, Array<{ player: any; record: any; team: any; coach: any }>>();
+          todayRecords.forEach((rec) => {
+            const p = players.find((x) => Number(x.player_id) === Number(rec.player_id));
+            if (!p) return;
+            const t = teams.find((x) => Number(x.team_id) === Number(p.team_id));
+            const tr = trainings.find((x) => Number(x.training_id) === Number(rec.training_id));
+            const co = coaches.find((x) => Number(x.coach_id) === Number(t?.coach_id));
+            const cat = t?.category || tr?.category || p.category || 'بدون فئة';
+            if (!catMap.has(cat)) catMap.set(cat, []);
+            catMap.get(cat)!.push({ player: p, record: rec, team: t, coach: co });
+          });
+
+          const orderedCategories = Array.from(catMap.keys()).sort((a, b) =>
+            a.localeCompare(b, 'ar', { numeric: true })
+          );
+
+          const totalPresent = todayRecords.filter((r) => r.status === 'حاضر' || r.status === 'متأخر').length;
+          const totalAbsent = todayRecords.filter((r) => r.status === 'غائب').length;
+
+          return (
+            <div className="p-6 bg-white text-black font-tajawal text-right" dir="rtl">
+              <div className="flex items-center justify-between border-b-2 border-black pb-4 mb-5">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={academySettings?.logo_url || '/academy-badge.png'}
+                    alt="Logo"
+                    className="h-14 w-14 object-contain"
+                  />
+                  <div>
+                    <h1 className="text-xl font-black">
+                      {academySettings?.name || 'أكاديمية أجيال وادي العثمانية'}
+                    </h1>
+                    <p className="text-sm font-bold text-gray-700">
+                      تقرير الحضور اليومي لتدريبات جميع الفئات (مرتب حسب الفئة)
+                    </p>
+                  </div>
+                </div>
+                <div className="text-left text-xs space-y-1">
+                  <p><strong>التاريخ:</strong> <span dir="ltr">{todayIso}</span></p>
+                  <p><strong>إجمالي الحضور:</strong> {totalPresent}</p>
+                  <p><strong>إجمالي الغياب:</strong> {totalAbsent}</p>
+                </div>
+              </div>
+
+              {orderedCategories.length === 0 ? (
+                <div className="py-12 text-center text-gray-600 font-bold border border-dashed border-gray-400 rounded-lg">
+                  لا توجد سجلات حضور مسجلة لتدريبات اليوم ({todayIso}).
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {orderedCategories.map((cat, cIdx) => {
+                    const rows = catMap.get(cat)!.sort((a, b) => {
+                      const teamCmp = String(a.team?.team_name || '').localeCompare(
+                        String(b.team?.team_name || ''),
+                        'ar'
+                      );
+                      if (teamCmp !== 0) return teamCmp;
+                      return String(a.player.name || '').localeCompare(String(b.player.name || ''), 'ar');
+                    });
+                    const catPresent = rows.filter(
+                      (r) => r.record.status === 'حاضر' || r.record.status === 'متأخر'
+                    ).length;
+
+                    return (
+                      <div key={cat} className="break-inside-avoid">
+                        <div className="flex items-center justify-between bg-gray-100 border border-black px-3 py-2 font-black text-sm">
+                          <span>{cIdx + 1}. الفئة: {cat}</span>
+                          <span>الحاضرون: {catPresent} / {rows.length}</span>
+                        </div>
+                        <table className="w-full border-collapse border border-black text-xs">
+                          <thead>
+                            <tr className="bg-gray-50">
+                              <th className="border border-black p-2 w-10">#</th>
+                              <th className="border border-black p-2">اسم اللاعب</th>
+                              <th className="border border-black p-2">الفوج</th>
+                              <th className="border border-black p-2">المدرب</th>
+                              <th className="border border-black p-2">الحالة</th>
+                              <th className="border border-black p-2">وقت الحضور</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rows.map((item, idx) => (
+                              <tr key={item.record.attendance_id || `${cat}-${idx}`}>
+                                <td className="border border-black p-1.5 text-center">{idx + 1}</td>
+                                <td className="border border-black p-1.5 font-bold">{item.player.name}</td>
+                                <td className="border border-black p-1.5">{item.team?.team_name || '—'}</td>
+                                <td className="border border-black p-1.5">{item.coach?.name || '—'}</td>
+                                <td className="border border-black p-1.5 font-bold">{item.record.status}</td>
+                                <td className="border border-black p-1.5 text-center" dir="ltr">
+                                  {item.record.check_in_time || '--:--'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </PrintPortal>
     </div >
   );
