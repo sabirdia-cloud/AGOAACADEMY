@@ -1081,7 +1081,7 @@ export function Attendance() {
         training_id: targetTrainingId,
         status,
         check_in_time: status === 'غائب' ? null : timeStr,
-        date: dateStr,
+        notes: `POS (${dateStr})`,
       });
       if (posSettings.soundEnabled) playBeep('success');
       await loadData();

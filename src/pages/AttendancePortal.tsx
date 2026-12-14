@@ -378,13 +378,11 @@ export function AttendancePortal() {
       return;
     }
 
-    // Match training session for this player's team/category on selectedDate
-    const matchedTraining =
+    // Match or auto-create training session for this player's team/category on selectedDate
+    let matchedTraining =
       dayTrainings.find((t) => Number(t.team_id) === Number(player.team_id)) ||
       dayTrainings.find((t) => t.category && t.category === player.category) ||
       dayTrainings[0] ||
-      trainings.find((t) => Number(t.team_id) === Number(player.team_id)) ||
-      trainings[0] ||
       null;
 
     setBusyPlayerId(player.player_id);
@@ -394,12 +392,45 @@ export function AttendancePortal() {
     ).padStart(2, "0")}`;
 
     try {
+      if (!matchedTraining) {
+        const fallbackTeamId = player.team_id || teams[0]?.team_id;
+        if (fallbackTeamId) {
+          try {
+            const created = await api.addTraining({
+              team_id: fallbackTeamId,
+              date: selectedDate,
+              location: "الملعب الرئيسي",
+              start_time: timeStr,
+            });
+            if (created) {
+              matchedTraining = created;
+              setTrainings((prev) => [created, ...prev]);
+            }
+          } catch {
+            matchedTraining =
+              trainings.find((t) => Number(t.team_id) === Number(player.team_id)) ||
+              trainings[0] ||
+              null;
+          }
+        }
+      }
+
+      if (!matchedTraining?.training_id) {
+        if (soundEnabled) playAttendanceSound("error");
+        setFeedback({
+          type: "error",
+          title: "لا توجد حصة تدريبية مبرمجة",
+          subtitle: "يرجى برمجة حصة تدريبية واحدة على الأقل في جدول التدريبات.",
+        });
+        return;
+      }
+
       await api.addAttendance({
         player_id: player.player_id,
-        training_id: matchedTraining ? matchedTraining.training_id : null,
+        training_id: matchedTraining.training_id,
         status,
         check_in_time: status === "غائب" ? null : timeStr,
-        date: selectedDate,
+        notes: `بوابة الحضور (${selectedDate})`,
       });
       if (soundEnabled) playAttendanceSound("success");
       setFeedback({
@@ -408,12 +439,12 @@ export function AttendancePortal() {
         subtitle: `${player.category} • ${player.teamName} • ${selectedDate} الساعة ${timeStr}`,
       });
       await api.getAttendance().then((data) => setAttendance(data || []));
-    } catch {
+    } catch (err: any) {
       if (soundEnabled) playAttendanceSound("error");
       setFeedback({
         type: "error",
         title: `فشل تسجيل ${player.name}`,
-        subtitle: "تحقق من الاتصال بقاعدة البيانات وحاول مجدداً.",
+        subtitle: err?.message || "تحقق من الاتصال بقاعدة البيانات وحاول مجدداً.",
       });
     } finally {
       setBusyPlayerId(null);
@@ -571,8 +602,11 @@ export function AttendancePortal() {
    * -------------------------------------------------------------------------- */
   const sessionLogs = attendance
     .filter((a) => {
-      const recDate = String(a.date || "").split("T")[0];
-      return recDate === selectedDate;
+      const trainingForRec = trainings.find(
+        (t) => Number(t.training_id) === Number(a.training_id)
+      );
+      const effectiveDate = String(a.date || trainingForRec?.date || "").split("T")[0];
+      return effectiveDate === selectedDate;
     })
     .slice(0, 60);
 
