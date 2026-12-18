@@ -4,7 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
   Plus, Calendar as CalendarIcon, Clock, MapPin, MessageCircle, User, Users,
-  Search, Filter, CheckCircle2, ChevronRight, Eye, Edit, Trash2,
+  Search, Filter, CheckCircle2, ChevronRight, ChevronLeft, Eye, Edit, Trash2,
   Award, ClipboardCheck, Sparkles, Activity, Shield, Phone, Layers,
   Dumbbell, Trophy, ChevronDown, ChevronUp, Bell, Check, X, Printer,
   FileDown, RefreshCw, Zap, Send, CheckCircle, ExternalLink, SlidersHorizontal
@@ -48,7 +48,14 @@ export function Training() {
   const [autoSendKapsoOnSave, setAutoSendKapsoOnSave] = useState(true);
 
   // View & Filter states
-  const [viewType, setViewType] = useState<'coaches' | 'weekly' | 'list'>('weekly');
+  const [viewType, setViewType] = useState<'calendar' | 'coaches' | 'weekly' | 'list'>('calendar');
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), 1);
+  });
+  const [selectedCalendarDay, setSelectedCalendarDay] = useState<string | null>(null);
   const [timeframeFilter, setTimeframeFilter] = useState<'all' | 'today' | 'this_week' | 'next_week' | 'past'>('all');
   const [selectedCoachFilter, setSelectedCoachFilter] = useState<string>('all');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('all');
@@ -504,7 +511,17 @@ export function Training() {
     return sessions.filter(s => {
       const sDate = s.date ? new Date(s.date) : null;
 
-      // 1. Timeframe Filter
+      // 1. Date Range Filter (between two different dates)
+      if (dateFrom || dateTo) {
+        if (!s.date) return false;
+        const sDateStr = String(s.date).split('T')[0];
+        const minDate = dateFrom && dateTo ? (dateFrom <= dateTo ? dateFrom : dateTo) : dateFrom;
+        const maxDate = dateFrom && dateTo ? (dateFrom <= dateTo ? dateTo : dateFrom) : dateTo;
+        if (minDate && sDateStr < minDate) return false;
+        if (maxDate && sDateStr > maxDate) return false;
+      }
+
+      // 1b. Timeframe Filter
       if (timeframeFilter === 'today') {
         if (s.date !== todayStr) return false;
       } else if (timeframeFilter === 'this_week') {
@@ -807,11 +824,23 @@ export function Training() {
           </div>
 
           {/* View Mode Switcher */}
-          <div className="bg-zinc-950 p-1 rounded-xl border border-zinc-800 flex items-center gap-1 w-full md:w-auto shadow-inner">
+          <div className="bg-zinc-950 p-1 rounded-xl border border-zinc-800 flex items-center gap-1 w-full md:w-auto shadow-inner overflow-x-auto">
+            <button
+              onClick={() => setViewType('calendar')}
+              className={cn(
+                "flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0",
+                viewType === 'calendar'
+                  ? "bg-emerald-600 text-white shadow-sm"
+                  : "text-zinc-400 hover:text-zinc-200"
+              )}
+            >
+              <CalendarIcon className="w-3.5 h-3.5" />
+              <span>التقويم (Calendrier)</span>
+            </button>
             <button
               onClick={() => setViewType('weekly')}
               className={cn(
-                "flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer",
+                "flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-black transition-all flex items-center justify-center gap-1.5 cursor-pointer shrink-0",
                 viewType === 'weekly'
                   ? "bg-emerald-600 text-white shadow-sm"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -915,6 +944,56 @@ export function Training() {
           </div>
         </div>
 
+        {/* Row 2b: Date Range Search (من تاريخ - إلى تاريخ) */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-zinc-950/60 p-3 rounded-xl border border-zinc-800/70">
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-black text-zinc-400 shrink-0">من تاريخ:</label>
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDateFrom(val);
+                if (val) {
+                  const [y, m] = val.split('-').map(Number);
+                  if (y && m) setCalendarMonth(new Date(y, m - 1, 1));
+                }
+              }}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <label className="text-[11px] font-black text-zinc-400 shrink-0">إلى تاريخ:</label>
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold text-emerald-400">
+              {(dateFrom || dateTo)
+                ? `النتائج المطابقة: ${filteredSessions.length} حصة`
+                : 'بحث الحصص بين تاريخين'}
+            </span>
+            {(dateFrom || dateTo) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDateFrom("");
+                  setDateTo("");
+                }}
+                className="h-7 px-2.5 text-[11px] border-zinc-700 text-zinc-300 hover:text-white"
+              >
+                مسح التاريخ
+              </Button>
+            )}
+          </div>
+        </div>
+
         {/* Theme Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pt-1 text-xs scrollbar-none">
           <span className="text-zinc-500 text-[11px] font-bold ml-1 shrink-0 flex items-center gap-1">
@@ -957,6 +1036,232 @@ export function Training() {
         </div>
       ) : (
         <>
+          {/* VIEW 0: MONTHLY CALENDAR (التقويم الشهري للحصص) */}
+          {viewType === 'calendar' && (() => {
+            const year = calendarMonth.getFullYear();
+            const month = calendarMonth.getMonth();
+            const firstDay = new Date(year, month, 1);
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            // Algeria week starts Saturday (getDay(): 6 -> 0, 0 -> 1, ..., 5 -> 6)
+            const startOffset = (firstDay.getDay() + 1) % 7;
+            const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+            const monthLabel = calendarMonth.toLocaleDateString('ar-DZ', { month: 'long', year: 'numeric' });
+            const weekHeaders = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+
+            const cells: Array<{ dateStr: string | null; dayNum: number | null }> = [];
+            for (let i = 0; i < totalCells; i++) {
+              const dNum = i - startOffset + 1;
+              if (dNum < 1 || dNum > daysInMonth) {
+                cells.push({ dateStr: null, dayNum: null });
+              } else {
+                const mm = String(month + 1).padStart(2, '0');
+                const dd = String(dNum).padStart(2, '0');
+                cells.push({ dateStr: `${year}-${mm}-${dd}`, dayNum: dNum });
+              }
+            }
+
+            const selectedDaySessions = selectedCalendarDay
+              ? filteredSessions
+                  .filter((s) => String(s.date || '').split('T')[0] === selectedCalendarDay)
+                  .sort((a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')))
+              : [];
+
+            return (
+              <div className="space-y-4">
+                {/* Calendar Header */}
+                <div className="bg-zinc-900/70 border border-zinc-800 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCalendarMonth(new Date(year, month - 1, 1))}
+                      className="h-9 w-9 p-0 border-zinc-800 bg-zinc-950 text-zinc-200"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </Button>
+                    <h3 className="text-base sm:text-lg font-black text-white min-w-[160px] text-center">
+                      {monthLabel}
+                    </h3>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCalendarMonth(new Date(year, month + 1, 1))}
+                      className="h-9 w-9 p-0 border-zinc-800 bg-zinc-950 text-zinc-200"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const now = new Date();
+                        setCalendarMonth(new Date(now.getFullYear(), now.getMonth(), 1));
+                        setSelectedCalendarDay(now.toISOString().split('T')[0]);
+                      }}
+                      className="h-9 px-3 border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-xs font-black rounded-xl"
+                    >
+                      اليوم
+                    </Button>
+                    <span className="text-xs font-bold text-zinc-400">
+                      إجمالي الحصص المعروضة: {filteredSessions.length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Desktop/Tablet 7-Col Calendar Grid */}
+                <div className="bg-zinc-900/50 border border-zinc-800 rounded-2xl overflow-hidden">
+                  <div className="grid grid-cols-7 bg-zinc-950 border-b border-zinc-800">
+                    {weekHeaders.map((h) => (
+                      <div
+                        key={h}
+                        className="py-2.5 text-center text-[11px] sm:text-xs font-black text-zinc-400 border-l border-zinc-800/60 last:border-l-0"
+                      >
+                        {h}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7">
+                    {cells.map((cell, idx) => {
+                      if (!cell.dateStr) {
+                        return (
+                          <div
+                            key={`empty-${idx}`}
+                            className="min-h-[82px] sm:min-h-[115px] bg-zinc-950/40 border-b border-l border-zinc-800/50 last:border-l-0"
+                          />
+                        );
+                      }
+
+                      const daySessions = filteredSessions
+                        .filter((s) => String(s.date || '').split('T')[0] === cell.dateStr)
+                        .sort((a, b) => String(a.start_time || '').localeCompare(String(b.start_time || '')));
+                      const isToday = cell.dateStr === todayStr;
+                      const isSelected = cell.dateStr === selectedCalendarDay;
+
+                      return (
+                        <div
+                          key={cell.dateStr}
+                          onClick={() => setSelectedCalendarDay(cell.dateStr)}
+                          className={cn(
+                            "min-h-[82px] sm:min-h-[115px] p-1.5 sm:p-2 border-b border-l border-zinc-800/60 last:border-l-0 transition-all cursor-pointer flex flex-col gap-1",
+                            isToday && "bg-emerald-950/25",
+                            isSelected && "ring-2 ring-inset ring-emerald-500 bg-emerald-950/35",
+                            !isToday && !isSelected && "hover:bg-zinc-800/40"
+                          )}
+                        >
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={cn(
+                                "h-6 w-6 rounded-full text-[11px] font-black flex items-center justify-center",
+                                isToday
+                                  ? "bg-emerald-500 text-zinc-950"
+                                  : "text-zinc-300"
+                              )}
+                            >
+                              {cell.dayNum}
+                            </span>
+                            {daySessions.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 text-[10px] font-black">
+                                {daySessions.length}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="space-y-1 overflow-y-auto max-h-[75px] hidden sm:block">
+                            {daySessions.slice(0, 3).map((s) => {
+                              const team = getTeamObj(s.team_id);
+                              return (
+                                <button
+                                  key={s.training_id}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setViewingSession(s);
+                                  }}
+                                  className="w-full text-right px-1.5 py-1 rounded-lg bg-zinc-950/90 hover:bg-emerald-600/20 border border-zinc-800 hover:border-emerald-500/40 transition-all block"
+                                >
+                                  <p className="text-[10px] font-black text-emerald-300 truncate">
+                                    {team?.category || s.category || 'فئة'} • {team?.team_name || 'فوج'}
+                                  </p>
+                                  <p className="text-[9px] text-zinc-400 truncate" dir="ltr">
+                                    {s.start_time || '--:--'}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                            {daySessions.length > 3 && (
+                              <p className="text-[9px] text-center font-bold text-amber-400">
+                                +{daySessions.length - 3} حصص أخرى
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Day Sessions Drawer/Panel (especially helpful on mobile & for full details) */}
+                {selectedCalendarDay && (
+                  <Card className="bg-zinc-900/70 border-emerald-500/30 rounded-2xl">
+                    <CardContent className="p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-black text-white">
+                          حصص يوم <span dir="ltr" className="text-emerald-400">{selectedCalendarDay}</span> ({selectedDaySessions.length})
+                        </h4>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelectedCalendarDay(null)}
+                          className="h-7 text-xs text-zinc-400"
+                        >
+                          إغلاق
+                        </Button>
+                      </div>
+                      {selectedDaySessions.length === 0 ? (
+                        <p className="text-xs text-zinc-500 py-3">
+                          لا توجد حصص مبرمجة في هذا اليوم.
+                        </p>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                          {selectedDaySessions.map((s) => {
+                            const team = getTeamObj(s.team_id);
+                            const coach = getSessionCoach(s);
+                            return (
+                              <div
+                                key={s.training_id}
+                                onClick={() => setViewingSession(s)}
+                                className="p-3 rounded-xl bg-zinc-950/80 border border-zinc-800 hover:border-emerald-500/40 cursor-pointer space-y-1"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-black text-emerald-400">
+                                    {team?.category || s.category || 'فئة'} — {team?.team_name || 'فوج'}
+                                  </span>
+                                  <span className="text-[11px] font-bold text-zinc-400" dir="ltr">
+                                    {s.start_time}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-300">
+                                  المدرب: {coach?.name || 'غير محدد'}
+                                </p>
+                                <p className="text-[11px] text-zinc-500">
+                                  الملعب: {s.location || 'غير محدد'}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </CardContent>
+                  </Card>
+                )}
+              </div>
+            );
+          })()}
+
           {/* VIEW 1: WEEKLY PLANNER GRID (المخطط الأسبوعي التفاعلي) */}
           {viewType === 'weekly' && (
             <div className="grid grid-cols-1 md:grid-cols-7 gap-3.5">
