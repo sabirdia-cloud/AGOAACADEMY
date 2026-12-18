@@ -7,7 +7,7 @@ import {
   DollarSign, FileText, Search, Filter, Download, Trophy,
   ChevronRight, CalendarRange, Eye, Plus, X, Dumbbell,
   TrendingUp, Zap, Shield, ChevronDown, ChevronUp, Loader2,
-  RefreshCw, Star, Activity
+  RefreshCw, Star, Activity, AlertCircle
 } from "lucide-react";
 import { supabase } from "@/services/supabaseClient";
 import { useAcademy } from "@/services/AcademyContext";
@@ -18,14 +18,20 @@ import { coachAbsenceService, CoachAbsence } from "@/services/coachAbsences";
 // Match type multiplier constants
 const MATCH_MULTIPLIERS: Record<string, number> = {
   friendly: 1,
+  'ودية': 1,
   official: 1.5,
+  'رسمية': 1.5,
   cup: 2,
+  'كأس': 2,
 };
 
 const MATCH_TYPE_LABELS: Record<string, string> = {
   friendly: 'ودية',
+  'ودية': 'ودية',
   official: 'رسمية',
+  'رسمية': 'رسمية',
   cup: 'كأس',
+  'كأس': 'كأس',
 };
 
 export function CoachPayroll() {
@@ -171,12 +177,16 @@ export function CoachPayroll() {
 
         return (trainings || []).filter(t => {
             if (!t.date || !isDateInPeriod(t.date)) return false;
-            // Explicit coach_id match
-            if (t.coach_id && Number(t.coach_id) === coachId) return true;
-            // Explicit team/squad match (الفوج الموكل)
-            if (t.team_id && coachTeamIds.includes(Number(t.team_id))) return true;
-            // Fallback only if neither coach nor team is set
-            if (!t.coach_id && !t.team_id && coachTeamIds.length === 0 && coach.category && t.category === coach.category) return true;
+            // Explicit coach_id takes strict priority (prevents mix-ups when coaches change categories/teams)
+            if (t.coach_id !== null && t.coach_id !== undefined && t.coach_id !== '') {
+                return Number(t.coach_id) === coachId;
+            }
+            // Fallback for legacy sessions without explicit coach_id: match assigned team/squad
+            if (t.team_id) {
+                return coachTeamIds.includes(Number(t.team_id));
+            }
+            // Final fallback only if neither coach_id nor team_id is set
+            if (coachTeamIds.length === 0 && coach.category && t.category === coach.category) return true;
             return false;
         }).map(t => {
             const tm = (teams || []).find(team => Number(team.team_id) === Number(t.team_id));
@@ -203,23 +213,30 @@ export function CoachPayroll() {
         return (matches || []).filter(m => {
             const matchDate = m.match_date || m.date;
             if (!matchDate || !isDateInPeriod(matchDate)) return false;
-            // Direct coach assignment
-            if (m.coach_id && Number(m.coach_id) === coachId) return true;
-            // Explicit team/squad assignment (الفوج الموكل)
-            if (m.team_id && coachTeamIds.includes(Number(m.team_id))) return true;
-            // Fallback only if no specific team is assigned
-            if (!m.coach_id && !m.team_id && coachTeamIds.length === 0 && coachCategory && m.category === coachCategory) return true;
+            // Explicit coach_id takes strict priority (prevents mix-ups when coaches change categories/teams)
+            if (m.coach_id !== null && m.coach_id !== undefined && m.coach_id !== '') {
+                return Number(m.coach_id) === coachId;
+            }
+            // Fallback for legacy matches without explicit coach_id: match assigned team/squad
+            if (m.team_id) {
+                return coachTeamIds.includes(Number(m.team_id));
+            }
+            // Final fallback only if no specific team is assigned
+            if (coachTeamIds.length === 0 && coachCategory && m.category === coachCategory) return true;
             return false;
         }).map(m => {
             const matchType = m.match_type || 'official';
             const multiplier = MATCH_MULTIPLIERS[matchType] ?? 1;
+            const tm = (teams || []).find(team => Number(team.team_id) === Number(m.team_id));
             return {
                 ...m,
                 session_type: 'match',
                 date: m.match_date || m.date,
-                title: `مباراة ${MATCH_TYPE_LABELS[matchType] || ''} ضد ${m.opponent || m.home_team || 'خصم'}`,
+                title: `مباراة ${MATCH_TYPE_LABELS[matchType] || ''} ضد ${m.opponent || m.away_team || m.home_team || 'خصم'}`,
                 match_type: matchType,
                 multiplier,
+                team_name: tm?.team_name,
+                category: tm?.category || m.category || coach.category || 'عام',
                 // A match counts as `multiplier` sessions
                 effective_sessions: multiplier,
             };
@@ -771,58 +788,140 @@ export function CoachPayroll() {
                                                 
                                                 {/* Training Sessions List */}
                                                 <div>
-                                                    <h4 className="text-xs font-black text-sky-400 flex items-center gap-1.5 mb-3 pb-2 border-b border-zinc-800/60">
-                                                        <Dumbbell className="h-3.5 w-3.5" />
-                                                        حصص التدريب ({stats.trainingCount})
-                                                    </h4>
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-zinc-800/60">
+                                                        <h4 className="text-xs font-black text-sky-400 flex items-center gap-1.5">
+                                                            <Dumbbell className="h-3.5 w-3.5" />
+                                                            حصص التدريب ({stats.trainingCount})
+                                                        </h4>
+                                                        {stats.trainingSessions.length > 0 && (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {Object.entries(
+                                                                    stats.trainingSessions.reduce((acc: Record<string, number>, s: any) => {
+                                                                        const cat = s.category || 'عام';
+                                                                        acc[cat] = (acc[cat] || 0) + 1;
+                                                                        return acc;
+                                                                    }, {})
+                                                                ).map(([cat, cnt]) => (
+                                                                    <span key={cat} className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/20 font-bold">
+                                                                        {cat}: {cnt as number}
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                     {stats.trainingSessions.length === 0 ? (
                                                         <p className="text-xs text-zinc-600 text-center py-4">لا توجد حصص تدريبية في هذه الفترة</p>
                                                     ) : (
-                                                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
-                                                            {stats.trainingSessions.map((s, i) => (
-                                                                <div key={i} className="flex items-center justify-between bg-zinc-900/50 rounded-lg px-3 py-2 border border-zinc-800/40">
-                                                                    <div className="flex items-center gap-2">
-                                                                        <span className="text-[10px] font-black text-zinc-600 w-5">{i + 1}</span>
-                                                                        <div>
-                                                                            <p className="text-xs font-bold text-zinc-200 truncate max-w-[150px]">{s.title || s.theme || 'حصة تدريب'}</p>
-                                                                            {s.team_name && <p className="text-[10px] text-zinc-500">{s.team_name}</p>}
+                                                        <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                                                            {stats.trainingSessions.map((s, i) => {
+                                                                const dayAbsence = stats.coachAbsences.find((ab: CoachAbsence) => ab.date === s.date);
+                                                                return (
+                                                                    <div key={s.training_id || i} className="bg-zinc-900/50 rounded-lg px-3 py-2 border border-zinc-800/40 space-y-1">
+                                                                        <div className="flex items-center justify-between gap-2">
+                                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                                <span className="text-[10px] font-black text-zinc-600 w-5 shrink-0">{i + 1}</span>
+                                                                                <div className="min-w-0">
+                                                                                    <p className="text-xs font-bold text-zinc-200 truncate">
+                                                                                        {s.category || 'فئة'}{s.team_name ? ` — ${s.team_name}` : ''}
+                                                                                    </p>
+                                                                                    {s.title && <p className="text-[10px] text-zinc-400 truncate">{s.title}</p>}
+                                                                                </div>
+                                                                            </div>
+                                                                            <div className="text-left shrink-0 flex items-center gap-2">
+                                                                                <div>
+                                                                                    <p className="text-[11px] font-bold text-zinc-300">{s.date}</p>
+                                                                                    <p className="text-[10px] text-sky-500 text-left font-bold">×1 حصة</p>
+                                                                                </div>
+                                                                                {s.training_id && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        title="إضافة أو تعديل ملاحظة الحصة"
+                                                                                        onClick={async () => {
+                                                                                            const nextNote = window.prompt("ملاحظة الحصة التدريبية:", s.notes || "");
+                                                                                            if (nextNote === null) return;
+                                                                                            const { error } = await supabase
+                                                                                                .from('training')
+                                                                                                .update({ notes: nextNote })
+                                                                                                .eq('training_id', s.training_id);
+                                                                                            if (!error) loadData(true);
+                                                                                        }}
+                                                                                        className="p-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-white"
+                                                                                    >
+                                                                                        <Edit size={11} />
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
                                                                         </div>
+                                                                        {(s.notes || dayAbsence) && (
+                                                                            <div className="pr-7 flex flex-wrap gap-1.5 text-[10px]">
+                                                                                {s.notes && (
+                                                                                    <span className="px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300">
+                                                                                        ملاحظة: {s.notes}
+                                                                                    </span>
+                                                                                )}
+                                                                                {dayAbsence && (
+                                                                                    <span className="px-2 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 text-rose-300">
+                                                                                        غياب مسجل: {dayAbsence.reason || 'غياب'}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                        )}
                                                                     </div>
-                                                                    <div className="text-left shrink-0">
-                                                                        <p className="text-[11px] font-bold text-zinc-300">{s.date}</p>
-                                                                        <p className="text-[10px] text-sky-500 text-left font-bold">×1 حصة</p>
-                                                                    </div>
-                                                                </div>
-                                                            ))}
+                                                                );
+                                                            })}
                                                         </div>
                                                     )}
                                                 </div>
 
                                                 {/* Match Sessions List */}
                                                 <div>
-                                                    <h4 className="text-xs font-black text-violet-400 flex items-center gap-1.5 mb-3 pb-2 border-b border-zinc-800/60">
-                                                        <Trophy className="h-3.5 w-3.5" />
-                                                        المباريات ({stats.matchCount}) = {stats.matchEquivalentSessions} حصة مكافئة
-                                                    </h4>
+                                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2 border-b border-zinc-800/60">
+                                                        <h4 className="text-xs font-black text-violet-400 flex items-center gap-1.5">
+                                                            <Trophy className="h-3.5 w-3.5" />
+                                                            المباريات ({stats.matchCount}) = {stats.matchEquivalentSessions} حصة مكافئة
+                                                        </h4>
+                                                        {stats.matchSessions.length > 0 && (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {Object.entries(
+                                                                    stats.matchSessions.reduce((acc: Record<string, number>, m: any) => {
+                                                                        const cat = m.category || 'عام';
+                                                                        acc[cat] = (acc[cat] || 0) + (m.multiplier || 1);
+                                                                        return acc;
+                                                                    }, {})
+                                                                ).map(([cat, eq]) => (
+                                                                    <span key={cat} className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/10 text-violet-300 border border-violet-500/20 font-bold">
+                                                                        {cat}: {eq as number} ح
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </div>
                                                     {stats.matchSessions.length === 0 ? (
                                                         <p className="text-xs text-zinc-600 text-center py-4">لا توجد مباريات في هذه الفترة</p>
                                                     ) : (
-                                                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                                                        <div className="space-y-1.5 max-h-60 overflow-y-auto">
                                                             {stats.matchSessions.map((m, i) => (
-                                                                <div key={i} className="flex items-center justify-between bg-violet-500/5 border border-violet-500/15 rounded-lg px-3 py-2">
-                                                                    <div className="flex items-center gap-2">
-                                                                        <Trophy className="h-3.5 w-3.5 text-violet-400 shrink-0" />
-                                                                        <div>
-                                                                            <p className="text-xs font-bold text-zinc-200 truncate max-w-[140px]">{m.opponent || 'خصم'}</p>
-                                                                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${m.match_type === 'cup' ? 'bg-amber-500/15 text-amber-400' : m.match_type === 'official' ? 'bg-indigo-500/15 text-indigo-400' : 'bg-zinc-800 text-zinc-400'}`}>
-                                                                                {MATCH_TYPE_LABELS[m.match_type] || m.match_type}
-                                                                            </span>
+                                                                <div key={m.match_id || m.id || i} className="bg-violet-500/5 border border-violet-500/15 rounded-lg px-3 py-2 space-y-1">
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <div className="flex items-center gap-2 min-w-0">
+                                                                            <Trophy className="h-3.5 w-3.5 text-violet-400 shrink-0" />
+                                                                            <div className="min-w-0">
+                                                                                <p className="text-xs font-bold text-zinc-200 truncate max-w-[160px]">
+                                                                                    {m.category}{m.team_name ? ` (${m.team_name})` : ''} — {m.opponent || m.away_team || 'خصم'}
+                                                                                </p>
+                                                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${m.match_type === 'cup' || m.match_type === 'كأس' ? 'bg-amber-500/15 text-amber-400' : m.match_type === 'official' || m.match_type === 'رسمية' ? 'bg-indigo-500/15 text-indigo-400' : 'bg-zinc-800 text-zinc-400'}`}>
+                                                                                    {MATCH_TYPE_LABELS[m.match_type] || m.match_type}
+                                                                                </span>
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="text-left shrink-0">
+                                                                            <p className="text-[11px] font-bold text-zinc-300">{m.date}</p>
+                                                                            <p className="text-[10px] text-violet-400 text-left font-black">×{m.multiplier} حصة</p>
                                                                         </div>
                                                                     </div>
-                                                                    <div className="text-left shrink-0">
-                                                                        <p className="text-[11px] font-bold text-zinc-300">{m.date}</p>
-                                                                        <p className="text-[10px] text-violet-400 text-left font-black">×{m.multiplier} حصة</p>
-                                                                    </div>
+                                                                    {m.notes && (
+                                                                        <p className="text-[10px] text-amber-300/90 pr-5">ملاحظة: {m.notes}</p>
+                                                                    )}
                                                                 </div>
                                                             ))}
                                                         </div>

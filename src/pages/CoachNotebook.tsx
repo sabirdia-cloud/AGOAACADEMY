@@ -261,15 +261,19 @@ export function CoachNotebook() {
           );
 
           filteredTrainings = (tData || []).filter((t: any) => {
-            if (t.coach_id && Number(t.coach_id) === Number(coachId)) return true;
+            if (t.coach_id !== null && t.coach_id !== undefined && t.coach_id !== '') {
+              return Number(t.coach_id) === Number(coachId);
+            }
             if (t.team_id && coachTeamIds.includes(Number(t.team_id))) return true;
             return false;
           });
 
           filteredMatches = (mData || []).filter((m: any) => {
-            if (m.coach_id && Number(m.coach_id) === Number(coachId)) return true;
+            if (m.coach_id !== null && m.coach_id !== undefined && m.coach_id !== '') {
+              return Number(m.coach_id) === Number(coachId);
+            }
             if (m.team_id && coachTeamIds.includes(Number(m.team_id))) return true;
-            if (!m.coach_id && !m.team_id && coachCategory && m.category === coachCategory) return true;
+            if (!m.team_id && coachCategory && m.category === coachCategory) return true;
             return false;
           });
         } else if (coachCategory) {
@@ -348,14 +352,28 @@ export function CoachNotebook() {
     const grossAmount = totalEarnedSessions * rate;
     const deductedAmount = absencesCount * rate;
 
-    // Unified itemized ledger list (sorted by date)
+    // Unified itemized ledger list (sorted by date) + per-category breakdown (trainings + matches)
+    const categoryTotals: Record<string, { category: string; trainings: number; matches: number; matchEquiv: number; totalSessions: number }> = {};
+    const ensureCat = (cat: string) => {
+      if (!categoryTotals[cat]) {
+        categoryTotals[cat] = { category: cat, trainings: 0, matches: 0, matchEquiv: 0, totalSessions: 0 };
+      }
+      return categoryTotals[cat];
+    };
+
     const ledgerItems: any[] = [];
     monthTrainings.forEach((t: any) => {
+      const tm = assignedTeams.find((x: any) => Number(x.team_id) === Number(t.team_id));
+      const cat = tm?.category || t.category || coachProfile?.category || 'عام';
+      const entry = ensureCat(cat);
+      entry.trainings += 1;
+      entry.totalSessions += 1;
       ledgerItems.push({
         id: `t_${t.training_id}`,
         date: t.date,
         type: 'training',
-        title: 'حصة تدريبية مبرمجة',
+        category: cat,
+        title: `حصة تدريبية (${cat})`,
         details: t.topic || t.notes || 'تركيز بدني وتكتيكي',
         multiplier: 1.0,
         isCredit: true,
@@ -366,12 +384,19 @@ export function CoachNotebook() {
     monthMatches.forEach((m: any) => {
       const mType = m.match_type || 'official';
       const mult = MATCH_MULTIPLIERS[mType] ?? 1.0;
+      const tm = assignedTeams.find((x: any) => Number(x.team_id) === Number(m.team_id));
+      const cat = tm?.category || m.category || coachProfile?.category || 'عام';
+      const entry = ensureCat(cat);
+      entry.matches += 1;
+      entry.matchEquiv += mult;
+      entry.totalSessions += mult;
       const typeLabel = mType === 'official' || mType === 'رسمية' ? 'مباراة رسمية (×1.5)' : mType === 'cup' || mType === 'كأس' ? 'مباراة كأس (×2.0)' : 'مباراة ودية (×1.0)';
       ledgerItems.push({
         id: `m_${m.match_id || m.id}`,
         date: m.match_date || m.date,
         type: 'match',
-        title: typeLabel,
+        category: cat,
+        title: `${typeLabel} — ${cat}`,
         details: `ضد: ${m.away_team || m.opponent || m.home_team || 'خصم'} (${m.score || '- - -'})`,
         multiplier: mult,
         isCredit: true,
@@ -413,9 +438,10 @@ export function CoachNotebook() {
       monthlyAmount,
       grossAmount,
       deductedAmount,
-      ledgerItems
+      ledgerItems,
+      categoryBreakdown: Object.values(categoryTotals)
     };
-  }, [allCoachTrainings, allCoachMatches, coachAbsences, selectedMonth, coachProfile]);
+  }, [allCoachTrainings, allCoachMatches, coachAbsences, selectedMonth, coachProfile, assignedTeams]);
 
   // Handle adding coach absence
   const handleAddAbsence = () => {
@@ -1526,7 +1552,26 @@ export function CoachNotebook() {
       {/* Coach Recorded Absences Table */}
       {monthlyStats.monthAbsences.length > 0 && (
         <div className="space-y-3 bg-rose-950/15 border border-rose-500/30 p-4 rounded-3xl">
-          <div className="flex items-center justify-between">
+          {/* Per-category sessions & matches summary */}
+        {monthlyStats.categoryBreakdown && monthlyStats.categoryBreakdown.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {monthlyStats.categoryBreakdown.map((catStat: any) => (
+              <div key={catStat.category} className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-black text-white">الفئة: {catStat.category}</p>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    تدريب: <strong className="text-emerald-400">{catStat.trainings}</strong> • مباريات: <strong className="text-purple-400">{catStat.matches}</strong> ({catStat.matchEquiv} حصة)
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black">
+                  {catStat.totalSessions} حصة
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between">
             <h4 className="text-xs font-black text-rose-300 flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-rose-400" />
               سجل غيابات المدرب لشهر {selectedMonth} (يتم خصمها من صافي المستحقات)
@@ -1577,6 +1622,25 @@ export function CoachNotebook() {
 
       {/* Unified Ledger: Chronological Activities Table */}
       <div className="space-y-3">
+        {/* Per-category sessions & matches summary */}
+        {monthlyStats.categoryBreakdown && monthlyStats.categoryBreakdown.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {monthlyStats.categoryBreakdown.map((catStat: any) => (
+              <div key={catStat.category} className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-3 flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-black text-white">الفئة: {catStat.category}</p>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    تدريب: <strong className="text-emerald-400">{catStat.trainings}</strong> • مباريات: <strong className="text-purple-400">{catStat.matches}</strong> ({catStat.matchEquiv} حصة)
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-xs font-black">
+                  {catStat.totalSessions} حصة
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-black text-zinc-200 flex items-center gap-2">
             <FileText className="h-4 w-4 text-emerald-400" />
