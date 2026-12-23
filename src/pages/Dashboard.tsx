@@ -3,11 +3,12 @@ import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import {
-  Users, Activity, Shield, Trophy, Stethoscope, Star, TrendingUp, Wallet, CheckCircle2, Package,
-  Bell, Goal, Medal, ListOrdered, Calendar, UserPlus, ArrowRight, MessageCircle, User,
-  Swords, UserCheck, Settings, FileText, BookOpen
+  Users, Activity, Shield, Trophy, Star, TrendingUp, Wallet,
+  Cake, CreditCard, ArrowRight, MessageCircle, User,
+  Swords, UserCheck, Settings, FileText, BookOpen, Sparkles, UserPlus
 } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, PieChart, Pie, Cell } from "recharts";
+import { motion } from "framer-motion";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
 import { api } from "@/services/api";
 import { useAuth } from "@/services/AuthContext";
 import { cn } from "@/lib/utils";
@@ -44,14 +45,10 @@ export function Dashboard() {
     mostPresentPlayer: { name: "---", count: 0 },
     pendingRequests: 0
   });
-  const [topScorers, setTopScorers] = useState<any[]>([]);
-  const [leagueTable, setLeagueTable] = useState<any[]>([]);
-  const [notifications, setNotifications] = useState<any[]>([]);
   const [categoryStats, setCategoryStats] = useState<any[]>([]);
   const [attendanceTrend, setAttendanceTrend] = useState<any[]>([]);
-  const [upcomingTrainings, setUpcomingTrainings] = useState<any[]>([]);
   const [birthdays, setBirthdays] = useState<any[]>([]);
-  const [leaderboard, setLeaderboard] = useState<any[]>([]);
+  const [halfPaidPlayers, setHalfPaidPlayers] = useState<any[]>([]);
   const [teams, setTeams] = useState<any[]>([]);
   const [coaches, setCoaches] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -98,10 +95,49 @@ export function Dashboard() {
 
       setTeams(teamsData);
       setCoaches(coachesData);
-      setTopScorers(scorers.slice(0, 5));
-      setLeagueTable(league.slice(0, 5));
-      setNotifications(notifs.slice(0, 5));
-      setLeaderboard(academyLB.slice(0, 3));
+
+      // Half-paid / Partial Subscription Players Logic
+      const currentMonth = new Date().getMonth() + 1;
+      const currentYear = new Date().getFullYear();
+      const partialList: any[] = [];
+      const seenPlayerIds = new Set<number>();
+
+      (payments as any[]).forEach((pay: any) => {
+        const pid = Number(pay.player_id);
+        if (!pid || seenPlayerIds.has(pid)) return;
+        const player = players.find((pl: any) => Number(pl.player_id) === pid);
+        if (!player) return;
+
+        const sub = (subscriptions as any[]).find(
+          (s: any) => Number(s.player_id) === pid
+        );
+        const expectedAmount = Number(sub?.amount || pay.total_amount || 0);
+        const paidAmount = Number(pay.amount || 0);
+        const isCurrentPeriod =
+          (!pay.month || Number(pay.month) === currentMonth) &&
+          (!pay.year || Number(pay.year) === currentYear);
+
+        const isPartial =
+          pay.status === 'partial' ||
+          pay.status === 'نصف' ||
+          String(pay.notes || '').includes('نصف') ||
+          (isCurrentPeriod && expectedAmount > 0 && paidAmount > 0 && paidAmount < expectedAmount);
+
+        if (isPartial) {
+          seenPlayerIds.add(pid);
+          partialList.push({
+            player_id: pid,
+            name: player.name,
+            photo_url: player.photo_url,
+            phone: player.phone,
+            category: player.category || teamsData.find((t: any) => Number(t.team_id) === Number(player.team_id))?.category || '—',
+            paidAmount,
+            expectedAmount: expectedAmount || paidAmount * 2,
+            remainingAmount: expectedAmount > paidAmount ? expectedAmount - paidAmount : paidAmount,
+          });
+        }
+      });
+      setHalfPaidPlayers(partialList);
 
       // Financial Stats Logic
       const totalPaid = payments.reduce((sum: number, p: any) => sum + (p.amount || 0), 0);
@@ -169,7 +205,6 @@ export function Dashboard() {
             : { name: "———", count: 0 },
           pendingRequests: players.filter((p: any) => p.status === 'pending').length
         });
-        setUpcomingTrainings(filteredTrainings.slice(0, 4));
         setTeams(coachTeams);
       } else {
         const totalIncome = (finances as any[]).filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
@@ -202,7 +237,6 @@ export function Dashboard() {
           mostPresentPlayer: topPlayer ? { name: topPlayer.name, count: maxCount } : { name: "---", count: 0 },
           pendingRequests: players.filter((p: any) => p.status === 'pending').length
         });
-        setUpcomingTrainings(trainings.slice(0, 4));
       }
 
       // Charts Processing
@@ -258,81 +292,131 @@ export function Dashboard() {
 
   return (
     <div className="space-y-6 pb-10 font-tajawal rtl" dir="rtl">
-      {/* Header with ULTRA Design */}
-      <div className="relative overflow-hidden rounded-2xl bg-zinc-900 border border-zinc-800/50 p-6 lg:p-10 ultra-glow-blue">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/5 blur-[100px] rounded-full -mr-20 -mt-20"></div>
-        <div className="absolute bottom-0 left-0 w-64 h-64 bg-blue-500/5 blur-[100px] rounded-full -ml-20 -mb-20"></div>
+      {/* Header with ULTRA Animated Design */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.45 }}
+        className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-zinc-900 via-zinc-950 to-emerald-950/40 border border-emerald-500/20 p-6 lg:p-8 shadow-2xl"
+      >
+        <motion.div
+          animate={{ scale: [1, 1.15, 1], opacity: [0.12, 0.22, 0.12] }}
+          transition={{ duration: 7, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute top-0 right-0 w-72 h-72 bg-emerald-500/20 blur-[100px] rounded-full -mr-20 -mt-20 pointer-events-none"
+        />
+        <motion.div
+          animate={{ scale: [1, 1.2, 1], opacity: [0.1, 0.2, 0.1] }}
+          transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
+          className="absolute bottom-0 left-0 w-72 h-72 bg-cyan-500/15 blur-[100px] rounded-full -ml-20 -mb-20 pointer-events-none"
+        />
 
         <div className="relative z-10 flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6 text-right">
-          <div>
-            <h1 className="text-3xl lg:text-4xl font-extrabold tracking-tight ultra-gradient-text mb-2">
-              إدارة الأكاديمية
-            </h1>
-            <p className="text-zinc-400 max-w-lg text-lg leading-relaxed">
-              {user?.role === 'admin'
-                ? `مرحباً بك مجدداً يا ${user.username}. الأكاديمية تسير بشكل ممتاز اليوم.`
-                : `أهلاً بك كابتن ${user.username}. فرقك جاهزة للتدريب اليوم.`}
-            </p>
-          </div>
-          <div className="flex gap-3">
-            <div className="bg-zinc-800/50 border border-zinc-700/50 rounded-xl px-6 py-3 text-center backdrop-blur-sm">
-              <p className="text-xs text-zinc-500 uppercase tracking-widest mb-1">لاعبين نشطين</p>
-              <p className="text-2xl font-bold text-zinc-50">{stats.players}</p>
+          <div className="flex items-center gap-4">
+            <motion.div
+              animate={{ y: [0, -5, 0] }}
+              transition={{ duration: 3.5, repeat: Infinity, ease: "easeInOut" }}
+              className="h-16 w-16 rounded-2xl bg-zinc-900/90 border border-emerald-500/30 p-2 flex items-center justify-center shadow-xl shrink-0"
+            >
+              <img src="/academy-badge.png" alt="AGOA" className="h-full w-full object-contain" />
+            </motion.div>
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-black mb-1.5">
+                <Sparkles className="h-3 w-3 animate-pulse" />
+                لوحة القيادة الذكية
+              </div>
+              <h1 className="text-2xl lg:text-4xl font-black tracking-tight text-white">
+                إدارة الأكاديمية
+              </h1>
+              <p className="text-zinc-400 text-sm lg:text-base mt-1">
+                {user?.role === 'admin'
+                  ? `مرحباً بك مجدداً يا ${user.username} — ملخص الإحصائيات والتنبيهات المهمة.`
+                  : `أهلاً بك كابتن ${user?.username} — فرقك جاهزة للتدريب اليوم.`}
+              </p>
             </div>
-            <div className="bg-zinc-800/50 border border-zinc-700/50 rounded-xl px-6 py-3 text-center backdrop-blur-sm">
-              <p className="text-xs text-zinc-500 uppercase tracking-widest mb-1">طلبات التسجيل</p>
-              <p className={cn("text-2xl font-bold transition-all", stats.pendingRequests > 0 ? "text-emerald-500 animate-pulse-soft" : "text-zinc-500")}>
+          </div>
+
+          <div className="flex gap-3">
+            <div className="bg-zinc-900/80 border border-zinc-800 rounded-2xl px-5 py-3 text-center backdrop-blur-md">
+              <p className="text-[11px] text-zinc-400 font-bold mb-1">لاعبين نشطين</p>
+              <p className="text-2xl font-black text-emerald-400">{stats.players}</p>
+            </div>
+            <div className="bg-zinc-900/80 border border-zinc-800 rounded-2xl px-5 py-3 text-center backdrop-blur-md">
+              <p className="text-[11px] text-zinc-400 font-bold mb-1">طلبات التسجيل</p>
+              <p className={cn("text-2xl font-black transition-all", stats.pendingRequests > 0 ? "text-amber-400 animate-pulse" : "text-zinc-400")}>
                 {stats.pendingRequests}
               </p>
             </div>
           </div>
         </div>
-      </div>
+      </motion.div>
 
-      {/* Quick Access Hub - Premium Section Arrangement */}
+      {/* Quick Access Hub - Animated Icons */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         {[
-          { name: "سجل الحضور", Icon: UserCheck, href: "/academy/attendance", color: "text-emerald-400", bg: "bg-emerald-500/10", label: "تحضير اليوم", roles: ['admin', 'coach'] },
-          { name: "اللاعبين", Icon: Users, href: "/admin/players", color: "text-blue-400", bg: "bg-blue-500/10", label: "إدارة البيانات", roles: ['admin'] },
-          { name: "دفتر المدرب", Icon: BookOpen, href: "/academy/notebook", color: "text-blue-400", bg: "bg-blue-500/10", label: "مذكراتي الرقمية", roles: ['coach'] },
-          { name: "المصروفات", Icon: Wallet, href: "/admin/finances", color: "text-rose-400", bg: "bg-rose-500/10", label: "الخزينة", roles: ['admin'] },
-          { name: "المباريات", Icon: Swords, href: "/academy/matches", color: "text-amber-400", bg: "bg-amber-500/10", label: "مركز المنافسات", roles: ['admin', 'coach'] },
-          { name: "تقييم الأداء", Icon: Star, href: "/academy/evaluations", color: "text-yellow-400", bg: "bg-yellow-500/10", label: "مستوى اللاعبين", roles: ['coach'] },
-          { name: "التقارير", Icon: FileText, href: "/admin/reports", color: "text-indigo-400", bg: "bg-indigo-500/10", label: "إحصائيات", roles: ['admin'] },
-          { name: "الإعدادات", Icon: Settings, href: "/academy/settings", color: "text-zinc-400", bg: "bg-zinc-500/10", label: "النظام", roles: ['admin'] },
+          { name: "سجل الحضور", Icon: UserCheck, href: "/academy/attendance", color: "text-emerald-400", bg: "bg-emerald-500/15 border-emerald-500/25", label: "تحضير اليوم", roles: ['admin', 'coach'] },
+          { name: "اللاعبين", Icon: Users, href: "/admin/players", color: "text-blue-400", bg: "bg-blue-500/15 border-blue-500/25", label: "إدارة البيانات", roles: ['admin'] },
+          { name: "دفتر المدرب", Icon: BookOpen, href: "/academy/notebook", color: "text-blue-400", bg: "bg-blue-500/15 border-blue-500/25", label: "مذكراتي الرقمية", roles: ['coach'] },
+          { name: "المصروفات", Icon: Wallet, href: "/admin/finances", color: "text-rose-400", bg: "bg-rose-500/15 border-rose-500/25", label: "الخزينة", roles: ['admin'] },
+          { name: "المباريات", Icon: Swords, href: "/academy/matches", color: "text-amber-400", bg: "bg-amber-500/15 border-amber-500/25", label: "مركز المنافسات", roles: ['admin', 'coach'] },
+          { name: "تقييم الأداء", Icon: Star, href: "/academy/evaluations", color: "text-yellow-400", bg: "bg-yellow-500/15 border-yellow-500/25", label: "مستوى اللاعبين", roles: ['coach'] },
+          { name: "التقارير", Icon: FileText, href: "/admin/reports", color: "text-indigo-400", bg: "bg-indigo-500/15 border-indigo-500/25", label: "إحصائيات", roles: ['admin'] },
+          { name: "الإعدادات", Icon: Settings, href: "/academy/settings", color: "text-zinc-300", bg: "bg-zinc-500/15 border-zinc-500/25", label: "النظام", roles: ['admin'] },
         ].filter(hub => user && hub.roles.includes(user.role)).map((hub, i) => (
-          <button
+          <motion.button
             key={i}
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: i * 0.05 }}
+            whileHover={{ y: -5, scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
             onClick={() => navigate(hub.href)}
-            className="group glass-card p-4 flex flex-col items-center justify-center gap-3 hover:translate-y-[-4px] transition-all duration-300 hover:ultra-glow-blue border-zinc-800/50 shine-effect"
+            className="group glass-card p-4 flex flex-col items-center justify-center gap-3 transition-all duration-300 border-zinc-800/70 hover:border-emerald-500/40 rounded-2xl shadow-lg"
           >
-            <div className={cn("p-3 rounded-2xl transition-transform group-hover:scale-110", hub.bg)}>
+            <motion.div
+              animate={{ y: [0, -3, 0] }}
+              transition={{ duration: 2.6 + (i % 3) * 0.5, repeat: Infinity, ease: "easeInOut" }}
+              className={cn("p-3.5 rounded-2xl border transition-transform group-hover:scale-110 group-hover:rotate-6", hub.bg)}
+            >
               <hub.Icon className={cn("h-6 w-6", hub.color)} />
-            </div>
+            </motion.div>
             <div className="text-center">
-              <p className="text-sm font-bold text-zinc-100 group-hover:text-white transition-colors">{hub.name}</p>
-              <p className="text-[10px] text-zinc-500 font-medium">{hub.label}</p>
+              <p className="text-sm font-black text-zinc-100 group-hover:text-white transition-colors">{hub.name}</p>
+              <p className="text-[10px] text-zinc-500 font-bold">{hub.label}</p>
             </div>
-          </button>
+          </motion.button>
         ))}
       </div>
 
       {/* Main Stats Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {statCards.map((stat: any) => (
-          <Card key={stat.title} className="glass-card transition-all hover:translate-y-[-2px] duration-300 border-zinc-800/40">
-            <CardContent className="p-5 text-right">
-              <div className="flex justify-between items-start mb-3">
-                <div className={`p-2.5 rounded-xl ${stat.bg}`}><stat.icon className={`h-5 w-5 ${stat.color}`} /></div>
-                <div className="flex items-center gap-1 text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                  <TrendingUp className="h-3 w-3" />
-                  +12%
+        {statCards.map((stat: any, idx: number) => (
+          <motion.div
+            key={stat.title}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: idx * 0.08 }}
+            whileHover={{ y: -3 }}
+          >
+            <Card className="glass-card border-zinc-800/60 hover:border-emerald-500/35 transition-all rounded-2xl shadow-lg">
+              <CardContent className="p-5 text-right">
+                <div className="flex justify-between items-start mb-3">
+                  <motion.div
+                    animate={{ rotate: [0, 6, -6, 0] }}
+                    transition={{ duration: 4 + idx, repeat: Infinity, ease: "easeInOut" }}
+                    className={`p-2.5 rounded-xl ${stat.bg}`}
+                  >
+                    <stat.icon className={`h-5 w-5 ${stat.color}`} />
+                  </motion.div>
+                  <div className="flex items-center gap-1 text-[10px] font-black text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
+                    <TrendingUp className="h-3 w-3 animate-pulse" />
+                    نشط
+                  </div>
                 </div>
-              </div>
-              <p className="text-xs font-medium text-zinc-500 mb-1">{stat.title}</p>
-              <h3 className="text-2xl font-black text-zinc-50 tracking-tight">{isLoading ? "..." : stat.value}</h3>
-            </CardContent>
-          </Card>
+                <p className="text-xs font-bold text-zinc-400 mb-1">{stat.title}</p>
+                <h3 className="text-2xl font-black text-zinc-50 tracking-tight">{isLoading ? "..." : stat.value}</h3>
+              </CardContent>
+            </Card>
+          </motion.div>
         ))}
       </div>
 
@@ -398,205 +482,106 @@ export function Dashboard() {
             </CardContent>
           </Card>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* League Table Summary */}
-            <Card className="glass-card">
-              <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-zinc-800/50 mb-4 text-sm">
-                <CardTitle className="text-sm font-bold flex items-center gap-2 uppercase tracking-wide">
-                  <ListOrdered className="h-4 w-4 text-blue-400" /> ترتيب البطولة
-                </CardTitle>
-                <ArrowRight className="h-4 w-4 text-zinc-600 cursor-pointer" />
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="divide-y divide-zinc-800/30">
-                  {leagueTable.length > 0 ? leagueTable.map((team, i) => (
-                    <div key={i} className="flex items-center justify-between p-4 hover:bg-zinc-800/10 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <span className={`w-6 text-center font-bold ${i === 0 ? 'text-amber-400' : 'text-zinc-500'}`}>{i + 1}</span>
-                        <span className="text-sm font-medium text-zinc-300">{team.team_name}</span>
-                      </div>
-                      <div className="flex gap-4 text-xs font-bold" dir="ltr">
-                        <span className="text-zinc-500">L: {team.played}</span>
-                        <span className="text-emerald-500">{team.points} Pt</span>
-                      </div>
-                    </div>
-                  )) : (
-                    <div className="p-10 text-center text-zinc-600 text-sm">لا توجد مباريات مسجلة</div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Top Scorers Summary */}
-            <Card className="glass-card">
-              <CardHeader className="flex flex-row items-center justify-between pb-2 border-b border-zinc-800/50 mb-4">
-                <CardTitle className="text-sm font-bold flex items-center gap-2 uppercase tracking-wide">
-                  <Medal className="h-4 w-4 text-amber-400" /> قائمة الهدافين
-                </CardTitle>
-                <Trophy className="h-4 w-4 text-zinc-600" />
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="divide-y divide-zinc-800/30">
-                  {topScorers.length > 0 ? topScorers.map((player, i) => (
-                    <div key={i} className="flex items-center justify-between p-4 hover:bg-zinc-800/10 transition-colors">
-                      <div className="flex items-center gap-3">
-                        <div className="h-8 w-8 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center overflow-hidden">
-                          {player.photo_url ? <img src={player.photo_url} className="h-full w-full object-cover" /> : <Star className="h-4 w-4 text-zinc-600" />}
-                        </div>
-                        <span className="text-sm font-medium text-zinc-300">{player.name}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5 font-bold text-zinc-50" dir="ltr">
-                         {player.goals} <Goal className="h-4 w-4 text-emerald-400" />
-                      </div>
-                    </div>
-                  )) : (
-                    <div className="p-10 text-center text-zinc-600 text-sm">لم يتم تسجيل أهداف بعد</div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
         </div>
 
-        {/* Sidebar Space */}
+        {/* Focused Sidebar: ONLY Birthdays + Half-Paid Subscriptions */}
         <div className="lg:col-span-4 space-y-6">
-          {/* Notifications Panel */}
-          <Card className="glass-card ultra-glow-blue border-blue-500/20">
-            <CardHeader className="pb-3 flex flex-row items-center gap-2">
-              <Bell className="h-4 w-4 text-blue-400 animate-pulse" />
-              <CardTitle className="text-base font-bold">آخر الإشعارات</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="divide-y divide-zinc-800/50 max-h-[350px] overflow-y-auto">
-                {notifications.length > 0 ? notifications.map((n, i) => (
-                  <div key={i} className={`p-4 hover:bg-zinc-800/20 cursor-pointer ${!n.is_read ? 'bg-blue-500/5' : ''}`}>
-                    <div className="flex justify-between items-start mb-1 text-right">
-                      <span className="text-xs font-bold text-blue-400 bg-blue-400/10 px-2 py-0.5 rounded-full">{n.title}</span>
-                    </div>
-                    <p className="text-sm text-zinc-300 line-clamp-2 text-right">{n.message}</p>
-                    <p className="text-[10px] text-zinc-600 mt-2 font-medium text-right">{new Date(n.created_at).toLocaleTimeString('ar-DZ')}</p>
-                  </div>
-                )) : (
-                  <div className="p-10 text-center text-zinc-600 text-sm">لا توجد إشعارات جديدة</div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Leaders Summary Card */}
-          <Card className="glass-card bg-zinc-900 border-zinc-800 overflow-hidden relative group">
-            <div className="absolute top-0 right-0 p-4 opacity-5 group-hover:opacity-10 transition-opacity">
-              <Trophy className="h-16 w-16 text-emerald-500" />
-            </div>
-            <CardHeader className="pb-2">
-              <div className="flex justify-between items-center">
-                <CardTitle className="text-sm font-black flex items-center gap-2">
-                  <Trophy className="h-4 w-4 text-emerald-500" /> نجوم الأكاديمية
-                </CardTitle>
-                <button 
-                   onClick={() => window.location.hash = '#/academy/leaderboard'}
-                  className="text-[10px] text-emerald-500 font-bold hover:underline"
-                >
-                  عرض الكل
-                </button>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-3">
-                {leaderboard.length === 0 ? (
-                  <p className="text-[10px] text-zinc-600 italic text-center py-4">في انتظار تقييمات اللاعبين لترتيب النتائج.</p>
-                ) : leaderboard.map((player, i) => (
-                  <div key={i} className="flex items-center gap-3 p-2 rounded-xl bg-zinc-950/50 border border-zinc-800/50 hover:border-emerald-500/30 transition-all">
-                    <div className="relative">
-                      <div className="h-10 w-10 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center overflow-hidden">
-                        {player.photo_url ? (
-                          <img src={player.photo_url} className="h-full w-full object-cover" />
-                        ) : (
-                          <Star className="h-4 w-4 text-zinc-600" />
-                        )}
-                      </div>
-                      <div className={cn(
-                        "absolute -top-1 -right-1 h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-black shadow-lg",
-                        i === 0 ? "bg-emerald-500 text-white" : i === 1 ? "bg-blue-500 text-white" : "bg-amber-500 text-white"
-                      )}>
-                        {i + 1}
-                      </div>
-                    </div>
-                    <div className="flex-1 min-w-0 text-right">
-                      <p className="text-xs font-black text-white truncate">{player.name}</p>
-                      <p className="text-[10px] text-zinc-500 font-bold">{player.category}</p>
-                    </div>
-                    <div className="text-left">
-                      <p className="text-sm font-black text-emerald-500">{player.overall}%</p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Today's Schedule */}
-          <Card className="glass-card shadow-lg">
-            <CardHeader className="pb-3 border-b border-zinc-800/50 mb-3">
-              <CardTitle className="text-base font-bold flex items-center gap-2">
-                <Calendar className="h-4 w-4 text-emerald-400" /> جدول اليوم
+          {/* 1. Birthday Notifications */}
+          <Card className="glass-card bg-gradient-to-br from-rose-950/25 via-zinc-900 to-zinc-950 border-rose-500/25 overflow-hidden relative rounded-2xl shadow-xl">
+            <CardHeader className="pb-3 border-b border-rose-500/15">
+              <CardTitle className="text-sm font-black flex items-center justify-between text-rose-300">
+                <span className="flex items-center gap-2">
+                  <motion.span
+                    animate={{ rotate: [-10, 10, -10], scale: [1, 1.15, 1] }}
+                    transition={{ duration: 2, repeat: Infinity }}
+                    className="inline-flex p-1.5 rounded-xl bg-rose-500/15"
+                  >
+                    <Cake className="h-4 w-4 text-rose-400" />
+                  </motion.span>
+                  إشعارات أعياد الميلاد
+                </span>
+                <span className="px-2 py-0.5 rounded-full text-[11px] bg-rose-500/20 text-rose-300 font-black">
+                  {birthdays.length}
+                </span>
               </CardTitle>
             </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {upcomingTrainings.length > 0 ? upcomingTrainings.map((session, i) => (
-                  <div key={i} className="flex items-center gap-3 p-3 rounded-xl bg-zinc-800/20 border border-zinc-800/50">
-                    <div className="h-10 w-10 flex-shrink-0 rounded-lg bg-zinc-800 flex items-center justify-center font-bold text-zinc-500">
-                      {session.start_time.split(':')[0]}
-                    </div>
-                    <div className="min-w-0 flex-1 text-right">
-                      <p className="text-sm font-bold text-zinc-100 truncate">{getTeamName(session.team_id)}</p>
-                      <p className="text-xs text-zinc-500 flex items-center justify-end gap-1.5 mt-0.5">{session.location} <Shield className="h-3 w-3" /></p>
-                    </div>
-                    <div className="mr-auto">
-                      <div className="h-2 w-2 rounded-full bg-emerald-500"></div>
-                    </div>
-                  </div>
-                )) : (
-                  <div className="py-6 text-center text-zinc-600 text-xs">لا توجد حصص مجدولة لليوم</div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Birthday Reminders */}
-          {birthdays.length > 0 && (
-            <Card className="glass-card bg-rose-500/5 border-rose-500/10 overflow-hidden relative">
-              <div className="absolute top-0 right-0 p-2 opacity-5">
-                <Medal className="h-20 w-20 text-rose-500" />
-              </div>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-black flex items-center gap-2 text-rose-300">
-                  <span className="animate-bounce">🎂</span> أعياد ميلاد اليوم ({birthdays.length})
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
+            <CardContent className="p-4">
+              {birthdays.length === 0 ? (
+                <p className="text-xs text-zinc-500 text-center py-6 font-bold">
+                  لا توجد أعياد ميلاد مسجلة اليوم 🎂
+                </p>
+              ) : (
+                <div className="space-y-2.5 max-h-[280px] overflow-y-auto">
                   {birthdays.map((p, i) => (
-                    <div key={i} className="flex items-center gap-3 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20 relative z-10">
-                      <div className="h-8 w-8 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-400 font-bold overflow-hidden">
-                         {p.photo_url ? <img src={p.photo_url} className="h-full w-full object-cover" /> : <Star className="h-3 w-3" />}
+                    <div key={i} className="flex items-center gap-3 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
+                      <div className="h-9 w-9 rounded-full bg-rose-500/20 flex items-center justify-center text-rose-400 font-bold overflow-hidden shrink-0">
+                        {p.photo_url ? <img src={p.photo_url} className="h-full w-full object-cover" /> : <Star className="h-4 w-4" />}
                       </div>
                       <div className="flex-1 min-w-0 text-right">
-                        <p className="text-xs font-black text-rose-200 truncate">{p.name}</p>
+                        <p className="text-xs font-black text-rose-100 truncate">{p.name}</p>
                         <p className="text-[10px] text-rose-400 font-bold">كل عام وهو بخير! 🎉</p>
                       </div>
-                      <Button 
-                        size="sm" 
-                        variant="ghost" 
+                      <Button
+                        size="sm"
+                        variant="ghost"
                         onClick={() => api.sendWhatsAppNotification(p.phone, `عيد ميلاد سعيد للاعبنا المتميز ${p.name}! 🎉🎁 تتمنى له إدارة الأكاديمية عاماً مليئاً بالنجاحات والتألق في الملعب وخارجه.`)}
-                        className="h-7 w-7 p-0 text-rose-400 hover:bg-rose-500/20"
+                        className="h-8 w-8 p-0 text-rose-300 hover:bg-rose-500/20 rounded-xl"
+                        title="إرسال تهنئة واتساب"
                       >
-                         <MessageCircle className="h-3 w-3" />
+                        <MessageCircle className="h-4 w-4" />
                       </Button>
                     </div>
                   ))}
                 </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* 2. Half-Paid Subscriptions Notifications */}
+          {user?.role === 'admin' && (
+            <Card className="glass-card bg-gradient-to-br from-amber-950/25 via-zinc-900 to-zinc-950 border-amber-500/25 overflow-hidden relative rounded-2xl shadow-xl">
+              <CardHeader className="pb-3 border-b border-amber-500/15">
+                <CardTitle className="text-sm font-black flex items-center justify-between text-amber-300">
+                  <span className="flex items-center gap-2">
+                    <motion.span
+                      animate={{ y: [0, -3, 0] }}
+                      transition={{ duration: 2.2, repeat: Infinity }}
+                      className="inline-flex p-1.5 rounded-xl bg-amber-500/15"
+                    >
+                      <CreditCard className="h-4 w-4 text-amber-400" />
+                    </motion.span>
+                    سددوا نصف الاشتراك
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] bg-amber-500/20 text-amber-300 font-black">
+                    {halfPaidPlayers.length}
+                  </span>
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-4">
+                {halfPaidPlayers.length === 0 ? (
+                  <p className="text-xs text-zinc-500 text-center py-6 font-bold">
+                    لا توجد اشتراكات مسددة جزئياً حالياً
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-[300px] overflow-y-auto">
+                    {halfPaidPlayers.map((item) => (
+                      <div
+                        key={item.player_id}
+                        onClick={() => navigate('/admin/payments')}
+                        className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 hover:border-amber-400/50 cursor-pointer transition-all"
+                      >
+                        <div className="min-w-0 text-right">
+                          <p className="text-xs font-black text-amber-100 truncate">{item.name}</p>
+                          <p className="text-[10px] text-zinc-400">{item.category}</p>
+                        </div>
+                        <div className="text-left shrink-0">
+                          <p className="text-xs font-black text-amber-400">{item.paidAmount.toLocaleString()} دج</p>
+                          <p className="text-[10px] text-zinc-400">متبقي: {item.remainingAmount.toLocaleString()} دج</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
           )}
