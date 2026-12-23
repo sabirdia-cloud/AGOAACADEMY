@@ -23,6 +23,7 @@ const MATCH_MULTIPLIERS: Record<string, number> = {
   'رسمية': 1.5,
   cup: 2,
   'كأس': 2,
+  'بطولة': 2,
 };
 
 const MATCH_TYPE_LABELS: Record<string, string> = {
@@ -32,6 +33,7 @@ const MATCH_TYPE_LABELS: Record<string, string> = {
   'رسمية': 'رسمية',
   cup: 'كأس',
   'كأس': 'كأس',
+  'بطولة': 'بطولة',
 };
 
 export function CoachPayroll() {
@@ -210,33 +212,45 @@ export function CoachPayroll() {
         }
         const coachCategory = coach.category;
 
+        const normalizeStr = (v: any) => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        const coachNameNorm = normalizeStr(coach.name);
+
         return (matches || []).filter(m => {
+            if (m.status === 'ملغاة') return false;
             const matchDate = m.match_date || m.date;
             if (!matchDate || !isDateInPeriod(matchDate)) return false;
-            // Explicit coach_id takes strict priority (prevents mix-ups when coaches change categories/teams)
+            // 1. Explicit coach_id takes strict priority
             if (m.coach_id !== null && m.coach_id !== undefined && m.coach_id !== '') {
                 return Number(m.coach_id) === coachId;
             }
-            // Fallback for legacy matches without explicit coach_id: match assigned team/squad
+            // 2. Explicit coach_name (from MatchCenter) matches ONLY the assigned coach
+            if (m.coach_name && normalizeStr(m.coach_name) !== '') {
+                return normalizeStr(m.coach_name) === coachNameNorm;
+            }
+            // 3. Fallback for legacy matches without coach_id/coach_name: match assigned team/squad
             if (m.team_id) {
                 return coachTeamIds.includes(Number(m.team_id));
             }
-            // Final fallback only if no specific team is assigned
-            if (coachTeamIds.length === 0 && coachCategory && m.category === coachCategory) return true;
+            // 4. Final fallback only if no specific team is assigned
+            const cleanMatchCat = String(m.category || '').replace(/^cat:/, '').trim();
+            if (coachTeamIds.length === 0 && coachCategory && cleanMatchCat && (cleanMatchCat === coachCategory || cleanMatchCat.startsWith(`${coachCategory} -`))) return true;
             return false;
         }).map(m => {
             const matchType = m.match_type || 'official';
             const multiplier = MATCH_MULTIPLIERS[matchType] ?? 1;
             const tm = (teams || []).find(team => Number(team.team_id) === Number(m.team_id));
+            const cleanMatchCat = String(m.category || '').replace(/^cat:/, '').trim();
+            const opponentLabel = m.opponent || (m.away_team && m.home_team ? `${m.home_team} ضد ${m.away_team}` : (m.away_team || m.home_team || 'خصم'));
             return {
                 ...m,
                 session_type: 'match',
                 date: m.match_date || m.date,
-                title: `مباراة ${MATCH_TYPE_LABELS[matchType] || ''} ضد ${m.opponent || m.away_team || m.home_team || 'خصم'}`,
+                title: `مباراة ${MATCH_TYPE_LABELS[matchType] || ''} (${opponentLabel})`,
+                opponent: opponentLabel,
                 match_type: matchType,
                 multiplier,
                 team_name: tm?.team_name,
-                category: tm?.category || m.category || coach.category || 'عام',
+                category: tm?.category || cleanMatchCat || coach.category || 'عام',
                 // A match counts as `multiplier` sessions
                 effective_sessions: multiplier,
             };
@@ -457,11 +471,11 @@ export function CoachPayroll() {
       <tr><td>تاريخ التسديد</td><td>${payDate}</td></tr>
     </table>
     ${stats.matchCount > 0 ? `<div class="breakdown">
-      <h4>📋 تفصيل احتساب المباريات:</h4>
+      <h4>📋 تفصيل المباريات المحتسبة كحصص تدريبية:</h4>
       ${stats.matchSessions.map(m => `
         <div class="breakdown-row">
-          <span>${m.title || 'مباراة'}</span>
-          <span>${m.date || ''} &nbsp;•&nbsp; معامل ×${m.multiplier} = ${m.multiplier} حصة</span>
+          <span><strong>[${m.category || 'عام'}]</strong> ${m.title || 'مباراة'}</span>
+          <span>${m.date || ''} &nbsp;•&nbsp; ×${m.multiplier} حصة (${(Number(m.multiplier || 1) * stats.rate).toLocaleString()} دج)</span>
         </div>
       `).join('')}
     </div>` : ''}
@@ -1140,9 +1154,9 @@ export function CoachPayroll() {
                 >
                     <CoachAttendanceReportTemplate
                         coach={printCoach}
-                        sessions={getCoachTrainingSessions(printCoach)}
+                        sessions={[...getCoachTrainingSessions(printCoach), ...getCoachMatchSessions(printCoach)].sort((a, b) => (a.date || '').localeCompare(b.date || ''))}
                         periodDescription={getPeriodDescription()}
-                        monthsList={getMonthsList(getCoachTrainingSessions(printCoach))}
+                        monthsList={getMonthsList([...getCoachTrainingSessions(printCoach), ...getCoachMatchSessions(printCoach)])}
                         academySettings={academySettings}
                         paymentInfo={getStats(printCoach).payment ? {
                             isPaid: true,

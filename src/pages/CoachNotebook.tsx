@@ -29,7 +29,8 @@ const MATCH_MULTIPLIERS: Record<string, number> = {
   official: 1.5,
   'رسمية': 1.5,
   cup: 2,
-  'كأس': 2
+  'كأس': 2,
+  'بطولة': 2
 };
 
 export function CoachNotebook() {
@@ -268,9 +269,13 @@ export function CoachNotebook() {
             return false;
           });
 
+          const currentCoachName = String(currentCoach?.name || user?.name || '').trim().toLowerCase();
           filteredMatches = (mData || []).filter((m: any) => {
             if (m.coach_id !== null && m.coach_id !== undefined && m.coach_id !== '') {
               return Number(m.coach_id) === Number(coachId);
+            }
+            if (m.coach_name && String(m.coach_name).trim() !== '') {
+              return String(m.coach_name).trim().toLowerCase() === currentCoachName;
             }
             if (m.team_id && coachTeamIds.includes(Number(m.team_id))) return true;
             if (!m.team_id && coachCategory && m.category === coachCategory) return true;
