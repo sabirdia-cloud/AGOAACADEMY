@@ -474,7 +474,7 @@ export function CoachPayroll() {
       <h4>📋 تفصيل المباريات المحتسبة كحصص تدريبية:</h4>
       ${stats.matchSessions.map(m => `
         <div class="breakdown-row">
-          <span><strong>[${m.category || 'عام'}]</strong> ${m.title || 'مباراة'}</span>
+          <span><strong>[${m.category || 'عام'}]</strong> مباراة ضد ${m.opponent || m.away_team || m.home_team || 'فريق منافس'}${m.notes ? ` — <em style="color:#64748b">ملاحظة: ${m.notes}</em>` : ''}</span>
           <span>${m.date || ''} &nbsp;•&nbsp; ×${m.multiplier} حصة (${(Number(m.multiplier || 1) * stats.rate).toLocaleString()} دج)</span>
         </div>
       `).join('')}

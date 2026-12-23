@@ -1,15 +1,27 @@
 import React from "react";
 
 export interface CoachAttendanceSession {
-  training_id: number | string;
+  training_id?: number | string;
+  match_id?: number | string;
+  id?: number | string;
+  session_type?: 'training' | 'match';
   date: string;
-  start_time: string;
-  end_time: string;
+  start_time?: string;
+  end_time?: string;
+  time?: string;
   location?: string;
+  stadium?: string;
   notes?: string;
   category?: string;
   team_id?: number | string;
   team_name?: string;
+  opponent?: string;
+  away_team?: string;
+  home_team?: string;
+  match_type?: string;
+  score?: string;
+  multiplier?: number;
+  effective_sessions?: number;
 }
 
 export interface CoachAttendanceReportProps {
@@ -90,7 +102,11 @@ export function CoachAttendanceReportTemplate({
     : (academySettings?.logo_url || '/academy-badge.png');
   const academyName = academySettings?.name || "أكاديمية أجيال وادي العثمانية";
   const ratePerSession = Number(coach.salary_per_session) || 1000;
-  const totalDue = sessions.length * ratePerSession;
+  const totalEffectiveSessions = sessions.reduce(
+    (sum, s) => sum + Number(s.effective_sessions ?? s.multiplier ?? 1),
+    0
+  );
+  const totalDue = totalEffectiveSessions * ratePerSession;
   const isPaid = paymentInfo?.isPaid || false;
   const today = new Date().toLocaleDateString('ar-DZ');
 
@@ -285,7 +301,7 @@ export function CoachAttendanceReportTemplate({
                 }}>
                   <p style={{ margin: 0, fontSize: '7pt', color: '#64748b', fontWeight: 'bold' }}>إجمالي الحصص المنفذة</p>
                   <p style={{ margin: '2px 0 0', fontSize: '11pt', fontWeight: '900', color: '#059669' }}>
-                    {sessions.length} <span style={{ fontSize: '7.5pt', fontWeight: 'bold' }}>حصة</span>
+                    {totalEffectiveSessions} <span style={{ fontSize: '7.5pt', fontWeight: 'bold' }}>حصة</span>
                   </p>
                   <p style={{ margin: '1px 0 0', fontSize: '6.5pt', color: '#64748b' }}>
                     حسب البرنامج المعتمد
@@ -343,17 +359,30 @@ export function CoachAttendanceReportTemplate({
                     pageSessions.map((session, sIdx) => {
                       const absoluteIndex = startIndex + sIdx + 1;
                       const dayName = getArabicDayName(session.date);
-                      const duration = getDurationText(session.start_time, session.end_time);
+                      const isMatch = session.session_type === 'match';
+                      const startT = session.start_time || session.time || '--:--';
+                      const endT = session.end_time || '';
+                      const duration = getDurationText(startT, endT);
                       const { theme, realNotes } = parseThemeAndNotes(session.notes);
+                      const opponentLabel = session.opponent || session.away_team || session.home_team || 'فريق منافس';
+                      const sessionTypeBadge = isMatch
+                        ? `مباراة ضد ${opponentLabel}`
+                        : theme;
+                      const notesDisplay = isMatch
+                        ? [
+                            session.score && session.score !== '- - -' ? `النتيجة: ${session.score}` : '',
+                            session.notes || ''
+                          ].filter(Boolean).join(' • ') || '—'
+                        : realNotes;
                       const categoryDisplay = session.team_name
                         ? `${session.category || ''} (${session.team_name})`
                         : (session.category || 'الفريق');
 
                       return (
                         <tr
-                          key={session.training_id || sIdx}
+                          key={session.training_id || session.match_id || session.id || sIdx}
                           style={{
-                            background: sIdx % 2 === 0 ? '#ffffff' : '#f8fafc',
+                            background: isMatch ? '#faf5ff' : (sIdx % 2 === 0 ? '#ffffff' : '#f8fafc'),
                             borderBottom: '1px solid #cbd5e1'
                           }}
                         >
@@ -366,7 +395,7 @@ export function CoachAttendanceReportTemplate({
                           </td>
                           <td style={{ padding: '4px 6px', border: '1px solid #cbd5e1' }}>
                             <div style={{ fontWeight: 'bold', color: '#0f172a', direction: 'ltr', textAlign: 'right' }}>
-                              {session.start_time} - {session.end_time}
+                              {endT ? `${startT} - ${endT}` : startT}
                             </div>
                             {duration && <div style={{ fontSize: '6.5pt', color: '#64748b' }}>({duration})</div>}
                           </td>
@@ -378,19 +407,19 @@ export function CoachAttendanceReportTemplate({
                               display: 'inline-block',
                               padding: '1px 6px',
                               borderRadius: '3px',
-                              background: '#e0f2fe',
-                              color: '#0369a1',
+                              background: isMatch ? '#f3e8ff' : '#e0f2fe',
+                              color: isMatch ? '#7e22ce' : '#0369a1',
                               fontWeight: 'bold',
                               fontSize: '6.5pt'
                             }}>
-                              {theme}
+                              {sessionTypeBadge}
                             </span>
                           </td>
                           <td style={{ padding: '4px 6px', border: '1px solid #cbd5e1', color: '#334155' }}>
-                            {session.location || 'الملعب الرئيسي'}
+                            {session.stadium || session.location || 'الملعب الرئيسي'}
                           </td>
                           <td style={{ padding: '4px 6px', border: '1px solid #cbd5e1', color: '#1e293b', fontSize: '7pt' }}>
-                            {realNotes}
+                            {notesDisplay}
                           </td>
                         </tr>
                       );
